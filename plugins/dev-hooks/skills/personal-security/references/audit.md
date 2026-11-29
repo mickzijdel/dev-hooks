@@ -12,6 +12,13 @@ person's own repo (a notes or sandbox repo, never this public one), and each aud
 3. Rerun every row; tick it with the date and the observed value, so the next run can diff.
    Research only what is new since the last run (a new device, a new threat, a new install).
 
+Each row says whether it was **seen** (read by a command or a screen) or **told** (the person's
+answer). Reread every seen row; a contradiction is a regression, so report it and correct the
+row. A told row stands until something observed contradicts it or the thing it describes is
+replaced (a new phone, router, carrier or account); then ask about that thing only. An accepted
+risk is raised again only when a fact behind it changed, naming the fact. Record kinds of
+place ("on paper, at home"), never a secret, code or passphrase.
+
 ## Laptop checks
 
 Read-only, no root unless marked. Root-only checks go to the person as one script.
@@ -58,6 +65,35 @@ Most of these need the person's eyes. Hand them over as STE steps and record the
 - **Tier 3:** messenger registration locks, cloud bridges that can read SMS codes, an offline
   backup.
 
+## Practices (interview)
+
+What no setting records. Ask in a full audit only, as one numbered list answerable in a few
+words, joined with the account questions so the person answers once, and only for rows the
+checklist lacks or marks unknown. Never test them (no simulated phishing message or call), and
+give a practice's reason only where the answer shows it isn't in place.
+
+- **Sign-ins** start from a bookmark, a typed address or the password manager, never a link in
+  a message; when autofill offers nothing, the address is checked before pasting.
+- **Requests for money, codes or new payment details** are confirmed on a second channel they
+  already have, even from a known sender.
+- **Callers** claiming a bank, carrier or vendor get no data or code; a one-time code is never
+  read aloud.
+- **Stepping away:** laptop and phone locked every time; unknown USB drives not plugged in;
+  their own charger or a power-only cable on public ports.
+- **Who knows the unlock codes**, or has had the unlocked phone alone: yes makes a stalkerware
+  check on the phone required, not optional.
+- **Travel:** devices shut down, not slept, before a border crossing or in a hotel room.
+- **Sharing:** identity documents sent out with unneeded fields covered by opaque blocks (blur
+  can be reversed) and a visible note naming recipient, purpose and date; passwords shared
+  through the password manager, never a message.
+- **Paper:** recovery printouts and superseded backup codes shredded.
+
+An answer is self-report: record it as told. A practice not in place is optional hardening,
+listed apart from findings with the attack it would stop and no severity of its own. It joins a
+finding only when an observed fact completes the chain (reading codes to callers matters more
+while SMS still recovers the recovery-chain email), and that chain is reported once, under the
+finding.
+
 ## Checklist template
 
 ```markdown
@@ -66,7 +102,7 @@ Most of these need the person's eyes. Hand them over as STE steps and record the
 Last run: YYYY-MM-DD. Sources: <links behind each tier>.
 
 ## Laptop
-- [ ] Firewall enabled in config — YYYY-MM-DD: <observed>
+- [ ] Firewall enabled in config — seen YYYY-MM-DD: <observed>
 - [ ] No unexpected non-loopback listener — YYYY-MM-DD: <list>
 - [ ] …one line per check above
 
@@ -75,6 +111,9 @@ Last run: YYYY-MM-DD. Sources: <links behind each tier>.
 - [ ] Recovery-chain email: <factor>, recovery phrase on paper — YYYY-MM-DD
 ### Tier 2
 ### Tier 3
+
+## Practices (told)
+- [ ] Sign-ins start from a bookmark or the password manager — YYYY-MM-DD: <answer>
 
 ## Open
 - <finding> — <who acts> — <since>
