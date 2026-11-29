@@ -1551,3 +1551,33 @@ PRs opened this run: https://github.com/mickzijdel/dev-hooks/pull/50. It registe
 | Feed https://upliftai.substack.com/feed | fetch failed: proxy | Problem | Blocked by network policy. |
 | Feed https://claude.dev/rss.xml | fetch failed: proxy | Problem | Blocked by network policy. |
 | Page https://ai-automations-db.vercel.app/database | fetch failed: proxy | Problem | Blocked by network policy. |
+
+## 2026-11-29
+
+Sources scanned (7-day window):
+- `nateberkopec/dotfiles`: 3 commits (`aae1573`, `ca059d1`, `1e921c5`).
+- `benthamite/dotfiles`: 20 commits (`4b034ae`..`aa2dd43`). This is the first run to log it since it joined the default list on 2026-11-22.
+- Feeds: the Claude Code changelog has nothing past 2.1.332, which the 2026-11-25 run logged. Unreachable: ai-productivity-digest, upliftai Substack, claude.dev RSS.
+- Pages: ai-automations-db.vercel.app/database unreachable.
+
+PRs opened this run:
+- https://github.com/mickzijdel/dev-hooks/pull/51: dependency-upgrade checks what the cooldown let through, from benthamite `3d935c3`.
+- https://github.com/mickzijdel/dev-hooks/pull/52: the personal-security audit marks each row seen or told and adds a practices interview, from benthamite `68c2211` and `1e8e6e6`.
+
+No rails-toolkit candidates.
+
+| Suggestion | Source | Decision | Reasoning |
+|---|---|---|---|
+| A security-audit skill checks upstream for a newer version of itself at the start of a run and asks before updating (`skill-update.py`) | benthamite commit `4a9adb4` | Rejected | Plugin skills update through the marketplace. A skill fetching itself would bypass that and the version pin. |
+| Retire packages the usage log hasn't seen loaded in 60 days, since every package is one more upstream to trust | benthamite commit `5c84cb4` | Duplicate | automation-review's Retire pass already does this for hooks and skills from the fire log. The same reasoning for an app's own dependencies is a repo-review or deslop call, not a new tool. |
+| A secret-leak ledger: an ad-hoc `uiautomator dump \| grep text=` printed a prefilled Wi-Fi password field, so use the masking helper for every screen read | benthamite commit `4b034ae` | Duplicate | `redact-tool-output.sh` masks credential-shaped values in every tool result. A Wi-Fi passphrase has no shape to match, and dev-hooks has no Android screen-read helper to route reads through. |
+| Accept multi-line secrets (backup codes) when storing a clipboard value to 1Password | benthamite commit `f007313` | Out of scope | Personal 1Password helper. env-to-fnox has no clipboard store. |
+| Read brew's plain `linkage` report, not the `--test` CI gate, which now exits 1 on undeclared dependencies | benthamite commit `aeda054` | Out of scope | macOS Homebrew update script. No dev-hooks hook or skill runs `brew linkage`. |
+| XProtect reads file names on a command line as host names and kills the process tree | benthamite commit `37b9986` | Out of scope | macOS- and Emacs-specific incident note. |
+| A Protean message wait ends on the next message whatever it says, so register a wait again only when a reply is still awaited | benthamite commit `7691b63` | Out of scope | Personal agent-messaging service. |
+| Emacs package fixes (protean-extras, modus-themes-extras, org-extras, files-extras recover-all-files, nov clone source), the agent.el status history, freeze-incident notes, Epoch account removal, the Time Machine/XProtect context stubs | benthamite commits `aa2dd43`, `6e8d3d9`, `02b2dbb`, `5584222`, `b81afbf`, `41ae73e`, `26f1533`, `73276ce`, `838dc80`, `cbbb64a` | Out of scope | Personal Emacs and account configuration. |
+| Add the Antigravity CLI (`agy`) via mise and share skills with it; install Splash through mise; OmniWM settings schema 5 | nateberkopec commits `aae1573`, `ca059d1`, `1e921c5` | Out of scope | Personal tool installs and window-manager config. Sharing skills with another agent CLI is a dotfiles concern, not a plugin one. |
+| Feed https://epoch-research.github.io/ai-productivity-digest/feed.xml | fetch failed: proxy | Problem | Blocked by network policy. |
+| Feed https://upliftai.substack.com/feed | fetch failed: proxy | Problem | Blocked by network policy. |
+| Feed https://claude.dev/rss.xml | fetch failed: proxy | Problem | Blocked by network policy. |
+| Page https://ai-automations-db.vercel.app/database | fetch failed: proxy | Problem | Blocked by network policy. |
