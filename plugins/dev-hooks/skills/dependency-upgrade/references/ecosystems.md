@@ -10,6 +10,27 @@ will hold back releases younger than 3 days. That's intended. For an urgent CVE 
 for, exempt that one package (SKILL.md "Cooldown bypass for one package"); never disable the
 window.
 
+## Releases the window held back
+
+Each lists the stable releases of the last 14 days, so a fix or yank published after the version
+the cooldown let through shows up (needs `jq`):
+
+```bash
+# npm
+npm view <pkg> time --json | jq -r 'to_entries[] | select(.key|test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))
+  | select((.value|sub("\\.[0-9]+Z$";"Z")|fromdate) > now-14*86400) | "\(.key) \(.value)"'
+# RubyGems (yanked versions are absent from this list)
+curl -s https://rubygems.org/api/v1/versions/<gem>.json | jq -r '.[]
+  | select((.created_at|sub("\\.[0-9]+Z$";"Z")|fromdate) > now-14*86400) | "\(.number) \(.created_at)"'
+# PyPI
+curl -s https://pypi.org/pypi/<pkg>/json | jq -r '.releases | to_entries[] | select(.value[0] != null)
+  | select((.value[0].upload_time_iso_8601|sub("\\.[0-9]+Z$";"Z")|fromdate) > now-14*86400)
+  | "\(.key) \(.value[0].upload_time_iso_8601) yanked=\(.value[0].yanked)"'
+```
+
+For a GitHub Action, the commits after the chosen tag are the same signal:
+`gh api repos/<owner>/<repo>/compare/<tag>...HEAD --jq '.commits[].commit.message'`.
+
 ## JavaScript — npm / pnpm / yarn
 
 Pick the manager by lockfile (`pnpm-lock.yaml` → pnpm, `yarn.lock` → yarn, else npm).
