@@ -64,6 +64,12 @@ ecosystem**.
    window (an urgent security fix), exempt that package for that one command (see "Cooldown
    bypass for one package" below); never turn the cooldown off for the run. See the cooldown
    table in [[dev-env-setup]].
+   **The cooldown only waits; it reads nothing.** The resolver takes the newest release that has
+   aged, so a version upstream already fixed, yanked or reverted inside the window still gets
+   picked. After resolving, list each bumped package's releases newer than the one chosen
+   (references/ecosystems.md, "Releases the window held back"). A patch out within days of the
+   chosen version is a regression signal: read its notes, and when it fixes the chosen version,
+   hold that package at its old version and name the fix release in the report.
 
 4. **Patch/minor pass — batch per ecosystem.** For each ecosystem, list outdated (step 1's
    command), apply the **patch + minor** upgrades together, and **regenerate the lockfile via the
