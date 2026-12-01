@@ -1581,3 +1581,27 @@ No rails-toolkit candidates.
 | Feed https://upliftai.substack.com/feed | fetch failed: proxy | Problem | Blocked by network policy. |
 | Feed https://claude.dev/rss.xml | fetch failed: proxy | Problem | Blocked by network policy. |
 | Page https://ai-automations-db.vercel.app/database | fetch failed: proxy | Problem | Blocked by network policy. |
+
+## 2026-12-01
+
+Sources scanned (7-day window; most of it was already logged on 2026-11-29):
+- `nateberkopec/dotfiles`: 5 new commits (`0b86ae6`, `dfdad7d`, `433e615`, `811acf5`, `9ea626b`).
+- `benthamite/dotfiles`: no commits since `aa2dd43` (logged 2026-11-29).
+- Feeds: Claude Code changelog 2.1.333 is new. ai-productivity-digest, upliftai Substack and claude.dev RSS could not be reached.
+- Pages: ai-automations-db.vercel.app/database could not be reached.
+
+PRs opened this run:
+- https://github.com/mickzijdel/dev-hooks/pull/53: backlogs the 2.1.333 mod APIs (`$.store`/`$.fs` compare-and-set, `lasts: "transcript"`, `isByPerson`/`consent`, `session.end` with reason `unload`, the Ask render site, `waitUntil`) in plans/off-topic-improvements.md.
+
+No rails-toolkit candidates.
+
+| Suggestion | Source | Decision | Reasoning |
+|---|---|---|---|
+| Ship a root REVIEW.md, which local /code-review now follows | Claude Code changelog 2.1.333 | Deferred | /code-review already checks CLAUDE.md's rules, and those carry this repo's review checks. A REVIEW.md would duplicate them until there's a rule meant only for review. A dev-env-setup template is worth considering if a review-only rule ever comes up. |
+| Stop one running agent of a workflow while the others continue; `$.model.stream`, `$.http.stream`, `$.tool.register` traits, `ui.key`, CommandRow, Placeholder render site, toast keys, OTel `plugin_event` | Claude Code changelog 2.1.333 | Out of scope | New capabilities, but none fixes a known gap in dev-hooks or asks. Revisit when a feature needs one. |
+| `claude plugin validate` Runs list and `--json` names | Claude Code changelog 2.1.333 | Deferred | Could feed `test_mods.py`, but only once CI's pinned CLI reaches 2.1.333. |
+| Dependency lock refresh, Thaw bundle ID, Executor sign-in origin, removing Executor/gh-agent/pitchfork and Paseo | nateberkopec commits `0b86ae6`, `dfdad7d`, `433e615`, `811acf5`, `9ea626b` | Out of scope | Personal tool installs and app config. |
+| Feed https://epoch-research.github.io/ai-productivity-digest/feed.xml | fetch failed: proxy | Problem | Blocked by network policy. |
+| Feed https://upliftai.substack.com/feed | fetch failed: proxy | Problem | Blocked by network policy. |
+| Feed https://claude.dev/rss.xml | fetch failed: proxy | Problem | Blocked by network policy. |
+| Page https://ai-automations-db.vercel.app/database | fetch failed: proxy | Problem | Blocked by network policy. |
