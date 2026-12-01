@@ -4,7 +4,9 @@ description: |
   Get structured data off a website by calling the private JSON/GraphQL API behind it
   instead of scraping rendered HTML. Use when the user wants to "scrape a site", "get all
   the X from", "pull listings/results/posts/prices from", "build a scraper/client for",
-  says "there's no public API for this", or "reverse-engineer this site's API".
+  says "there's no public API for this", or "reverse-engineer this site's API". Also when
+  they want the questions on job application forms ("what do these application forms ask",
+  "pull the questions from these Ashby/Greenhouse/Lever postings").
 allowed-tools:
   - Read
   - Write
@@ -43,8 +45,10 @@ Before capturing anything, settle scope and permission — this is cheap and non
 
 ## The loop
 
-1. **Spot the API.** Content that appears *after* the page loads, on scroll, or on a click
-   that doesn't cause a full navigation is a `fetch`/XHR to a JSON or GraphQL endpoint. Also
+1. **Spot the API.** First check [references/known-endpoints.md](references/known-endpoints.md):
+   for job application forms on Ashby, Greenhouse, Lever, Tally, Google Forms or Jotform the
+   endpoint is already known, so skip the capture steps. Content that appears *after* the
+   page loads, on scroll, or on a click that doesn't cause a full navigation is a `fetch`/XHR to a JSON or GraphQL endpoint. Also
    check whether the data is already **embedded** in the HTML (`__NEXT_DATA__`,
    `<script type="application/json">`, `window.__…__`) — sometimes there is no request to
    reverse at all. See [references/discovery.md](references/discovery.md) for where to look
