@@ -206,7 +206,14 @@ strip_block() {
 write_block() { # <file> <body>
   local f="$1" body="$2" kept=""
   mkdir -p "$(dirname "$f")"
-  [ -f "$f" ] && kept="$(strip_block "$f" | sed -e :a -e '/^\n*$/{$d;N;ba}')"
+  # $(…) drops the trailing blank lines. (A GNU-only sed did it before; BSD sed rejected the
+  # script, so on macOS every existing line of the file was lost.)
+  [ -f "$f" ] && kept="$(strip_block "$f")"
+  # setup-worktree.sh links .env* files to the main checkout; writing through the link would
+  # give the main checkout this worktree's port. Keep the content, drop the link.
+  if [ -L "$f" ]; then
+    rm -f "$f" && (umask 077 && : >"$f")
+  fi
   {
     [ -n "$kept" ] && printf '%s\n\n' "$kept"
     printf '%s\n' "$MARK_BEGIN"

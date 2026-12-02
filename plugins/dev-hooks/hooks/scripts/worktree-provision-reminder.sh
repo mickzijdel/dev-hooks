@@ -125,6 +125,8 @@ for entry in "${IGNORED[@]}"; do
   [ -n "$path" ] || continue
   top=${path%%/*}
   in_heavy_dir "$path" && continue
+  # setup-worktree.sh leaves these out on purpose (production env files, backups).
+  case ${path##*/} in .env.prod* | *.bak*) continue ;; esac
   [ -e "$MAIN/$path" ] || continue
   [ -e "$NEW/$path" ] && continue
   MISS_COUNT[$top]=$((${MISS_COUNT[$top]:-0} + 1))
