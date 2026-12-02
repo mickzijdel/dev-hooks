@@ -74,16 +74,210 @@ def test_copies_secrets_and_skips_heavy_dirs(tmp_path):
     wt = src / ".worktrees" / "wt"
     _add_worktree(src, wt)
 
-    out, _ = run_setup(wt)
+    out, stdout = run_setup(wt)
 
-    # Secrets / config copied verbatim into the worktree …
+    # Secrets readable in the worktree …
     assert (wt / ".env").read_text() == "SECRET=1\n"
     assert (wt / "config" / "master.key").read_text() == "deadbeef\n"
-    # … heavy dirs skipped …
+    # … heavy dirs skipped, and each skip named with its reason.
     assert not (wt / "node_modules").exists()
     assert not (wt / ".venv").exists()
-    assert int(out["copied"]) >= 2
+    assert int(out["linked"]) >= 2
     assert int(out["skipped_heavy"]) >= 2
+    assert "# Skipped node_modules: heavy" in stdout
+
+
+# ── secret handling: link, skip, owner-only ─────────────────────────────────────────
+
+
+def _secrets_repo(tmp_path, ignore, files):
+    """A source repo whose .gitignore adds `ignore` and whose working tree holds `files`."""
+    src = tmp_path / "src"
+    src.mkdir()
+    run = _make_source_repo(src)
+    with (src / ".gitignore").open("a") as f:
+        f.write(ignore)
+    run("commit", "-qam", "ignore more")
+    for rel, body in files.items():
+        (src / rel).parent.mkdir(parents=True, exist_ok=True)
+        (src / rel).write_text(body)
+    wt = src / ".worktrees" / "wt"
+    _add_worktree(src, wt)
+    return src, wt
+
+
+def test_prod_env_files_are_skipped_by_default(tmp_path):
+    """A symlink would still expose production credentials, so no link and no copy."""
+    _, wt = _secrets_repo(
+        tmp_path,
+        ".env.prod*\n",
+        {".env.prod": "P=1\n", ".env.prod.write": "W=1\n"},
+    )
+
+    out, stdout = run_setup(wt)
+
+    assert not os.path.lexists(wt / ".env.prod")
+    assert not os.path.lexists(wt / ".env.prod.write")
+    assert int(out["skipped_secret"]) == 2
+    assert "# Skipped .env.prod.write: production env file" in stdout
+
+
+def test_prod_env_files_are_linked_with_the_opt_in(tmp_path):
+    src, wt = _secrets_repo(tmp_path, ".env.prod*\n", {".env.prod": "P=1\n"})
+
+    out, _ = run_setup(wt, "--include-prod-env")
+
+    assert os.readlink(wt / ".env.prod") == str((src / ".env.prod").resolve())
+    assert out["skipped_secret"] == "0"
+
+
+def test_secret_files_become_symlinks_not_copies(tmp_path):
+    src, wt = _secrets_repo(
+        tmp_path,
+        ".env.local\n*.pem\ncredentials*.json\n",
+        {
+            ".env.local": "L=1\n",
+            "certs/tls.pem": "PEM\n",
+            "credentials-sa.json": "{}\n",
+        },
+    )
+
+    out, _ = run_setup(wt)
+
+    for rel in (
+        ".env",
+        ".env.local",
+        "config/master.key",
+        "certs/tls.pem",
+        "credentials-sa.json",
+    ):
+        assert (wt / rel).is_symlink(), rel
+        assert os.readlink(wt / rel) == str((src / rel).resolve()), rel
+    assert int(out["linked"]) == 5
+
+
+def test_backup_files_are_skipped(tmp_path):
+    _, wt = _secrets_repo(
+        tmp_path,
+        "*.bak*\n",
+        {".env.bak": "OLD=1\n", "config/database.yml.bak.2026": "old\n"},
+    )
+
+    out, stdout = run_setup(wt)
+
+    assert not os.path.lexists(wt / ".env.bak")
+    assert not os.path.lexists(wt / "config" / "database.yml.bak.2026")
+    assert int(out["skipped_secret"]) == 2
+    assert "# Skipped .env.bak: backup copy" in stdout
+
+
+def test_copied_files_are_owner_only(tmp_path):
+    """Files and whole dirs the script copies are mode 600 (700 if executable)."""
+    src, wt = _secrets_repo(
+        tmp_path,
+        "notes.txt\nstorage/\n",
+        {"notes.txt": "n\n", "storage/ab/blob": "b\n"},
+    )
+    for rel in ("notes.txt", "storage/ab/blob"):
+        os.chmod(src / rel, 0o644)
+
+    run_setup(wt)
+
+    assert (wt / "notes.txt").stat().st_mode & 0o777 == 0o600
+    assert (wt / "storage" / "ab" / "blob").stat().st_mode & 0o777 == 0o600
+
+
+def test_rules_apply_inside_an_ignored_dir(tmp_path):
+    """A wholly ignored dir is one `--directory` entry; its secrets still get the rules."""
+    _, wt = _secrets_repo(
+        tmp_path,
+        "secrets/\n.env.d/\n.env.prod.d/\n",
+        {
+            "secrets/.env.production": "P=1\n",
+            "secrets/app.key": "K\n",
+            "secrets/app.key.bak": "OLD\n",
+            "secrets/readme.txt": "r\n",
+            # The dir name, not the file name, makes these env files.
+            ".env.d/production.env": "P=1\n",
+            ".env.prod.d/write.env": "W=1\n",
+        },
+    )
+
+    out, _ = run_setup(wt)
+
+    assert not os.path.lexists(wt / "secrets" / ".env.production")
+    assert not os.path.lexists(wt / "secrets" / "app.key.bak")
+    assert not os.path.lexists(wt / ".env.prod.d" / "write.env")
+    assert (wt / "secrets" / "app.key").is_symlink()
+    assert (wt / ".env.d" / "production.env").is_symlink()
+    assert not (wt / "secrets" / "readme.txt").is_symlink()
+    assert (wt / "secrets" / "readme.txt").stat().st_mode & 0o777 == 0o600
+    assert int(out["skipped_secret"]) == 3
+
+
+def test_a_symlink_to_a_prod_env_file_is_skipped(tmp_path):
+    """A link named like a plain file still exposes the production file it points at."""
+    src, wt = _secrets_repo(tmp_path, ".env.prod\napp.env\n", {".env.prod": "P=1\n"})
+    os.symlink(".env.prod", src / "app.env")
+
+    out, _ = run_setup(wt)
+
+    assert not os.path.lexists(wt / "app.env")
+    assert int(out["skipped_secret"]) == 2
+
+
+def test_isolation_does_not_write_through_a_linked_env(tmp_path):
+    """WT_COMPOSE_ENV names a .env file setup links; the worktree's PORT must not reach the
+    main checkout's file."""
+    src, wt = _secrets_repo(
+        tmp_path, ".devcontainer/.env\n", {".devcontainer/.env": "KEEP=1\n"}
+    )
+    (wt / ".worktree-isolate.conf").write_text(
+        "WT_BASE_PORT=3000\nWT_COMPOSE_ENV=.devcontainer/.env\n"
+    )
+
+    out, _ = run_setup(wt)
+
+    assert (src / ".devcontainer" / ".env").read_text() == "KEEP=1\n"
+    wt_env = wt / ".devcontainer" / ".env"
+    assert not wt_env.is_symlink()
+    assert "KEEP=1" in wt_env.read_text()
+    assert f"PORT={3000 + int(out['isolated'])}" in wt_env.read_text()
+
+
+def test_rerun_replaces_an_old_copy_with_a_link(tmp_path):
+    """Worktrees provisioned before this change hold real copies; a re-run swaps them."""
+    src = tmp_path / "src"
+    src.mkdir()
+    _make_source_repo(src)
+    wt = src / ".worktrees" / "wt"
+    _add_worktree(src, wt)
+    with (src / ".gitignore").open("a") as f:
+        f.write(".env.prod\n*.bak*\n")
+    (src / ".env.prod").write_text("P=1\n")
+    (src / ".env.bak").write_text("OLD=1\n")
+    # What the old copy-everything script left behind.
+    for name in (".env", ".env.prod", ".env.bak"):
+        (wt / name).write_text("copy\n")
+
+    run_setup(wt)
+    out, _ = run_setup(wt)
+
+    assert (wt / ".env").is_symlink()
+    assert (src / ".env").read_text() == "SECRET=1\n"
+    assert not os.path.lexists(wt / ".env.prod")
+    assert not os.path.lexists(wt / ".env.bak")
+    assert int(out["skipped_secret"]) == 2
+
+
+def test_rerun_without_the_opt_in_removes_prod_links(tmp_path):
+    _, wt = _secrets_repo(tmp_path, ".env.prod\n", {".env.prod": "P=1\n"})
+
+    run_setup(wt, "--include-prod-env")
+    _, stdout = run_setup(wt)
+
+    assert not os.path.lexists(wt / ".env.prod")
+    assert "removed the earlier copy" in stdout
 
 
 def test_does_not_copy_worktree_into_itself(tmp_path):

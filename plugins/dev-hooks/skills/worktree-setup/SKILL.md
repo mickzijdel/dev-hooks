@@ -48,15 +48,17 @@ not instead of it.
    `.config/mise.toml` and the other paths mise supports (safe — it's a worktree of a repo you
    already trust, so
    this does **not** contradict [[dev-env-setup]]'s "never auto-trust unknown configs" rule),
-   copies the gitignored files, and re-marks shebang scripts executable (only where
+   brings in the gitignored files (secrets as symlinks; see [What gets copied](#what-gets-copied)),
+   and re-marks shebang scripts executable (only where
    `core.fileMode` is false; elsewhere git already checks out the recorded modes). For a worktree in a
    gitignored dir inside the repo (`.worktrees/`, `.claude/worktrees/`) it also writes a
    `.miserc.toml` there that makes that dir mise's config ceiling: without it, mise in the
    worktree loads the main checkout's config too, and `mise install`, `mise upgrade` or an
-   installing `mise x` rewrites the main checkout's `mise.lock`. It reports `copied`,
-   `skipped_heavy`, `mise_trusted`, `mise_ceiling`, `exec_fixed`, and `isolated`. Pass
-   `--source DIR` to override the copy origin, or a positional worktree path to provision one
-   you're not currently inside.
+   installing `mise x` rewrites the main checkout's `mise.lock`. It reports `copied`, `linked`,
+   `skipped_heavy`, `skipped_secret`, `mise_trusted`, `mise_ceiling`, `exec_fixed`, and
+   `isolated`, then one `# Skipped <path>: <reason>` line per file it left out. Pass
+   `--source DIR` to override the copy origin, `--include-prod-env` to also link `.env.prod*`
+   files, or a positional worktree path to provision one you're not currently inside.
    If the repo carries a `.worktree-isolate.conf`, this step also allocates the worktree its own
    port + database (see [Per-worktree isolation](#per-worktree-isolation) below).
 
@@ -66,26 +68,53 @@ not instead of it.
 
 ## What gets copied
 
-Everything gitignored **and present** in the main checkout is copied into the worktree, with one
-exclusion list: known-heavy build/dependency dirs (`node_modules`, `.venv`, `venv`,
-`vendor/bundle`, `tmp`, `dist`, `build`, `.next`, `.nuxt`, `target`, `__pycache__`,
-`.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `coverage`, `.git`) and the worktree dirs
-themselves (`.worktrees`, `.claude/worktrees`). The script uses `git ls-files --others --ignored
+Everything gitignored **and present** in the main checkout comes into the worktree, by these
+rules on each file's name (inside an ignored dir too):
+
+| File | What happens | Why |
+|---|---|---|
+| `*.bak*` | skipped | a backup copy is never needed to run the app |
+| `.env.prod*` | skipped; linked with `--include-prod-env` | production credentials; a symlink still exposes them |
+| other `.env*`, `*.pem`, `*.key`, `credentials*.json` | symlink to the main checkout's file | one real copy of each secret, not one per worktree |
+| anything else | copied, owner-only (600, or 700 if executable) | uploads, fixtures, blobs the app reads |
+
+The `.env` and backup rules match any part of the path (`.env.d/production.env` is linked,
+`.env.prod.d/*` is skipped), and a symlink in the main checkout is judged by what it points at
+too. Matching is by name only: `prod.env`, `id_rsa` or `secrets.yml` are copied like any other
+file (owner-only).
+
+Laptop audits (23, 25 and 27 Nov 2026) found real copies of `.env.prod`, `*.bak*` files and
+mode-644 env files left behind in old worktrees, and one run copied a production write role's
+`.env.prod.write`. A symlink has no mode of its own, so the script warns when the main
+checkout's file is readable by other users. Re-running the script on an older worktree swaps
+its secret copies for links and deletes its `.env.prod*` and `*.bak*` copies (and prod links
+from an earlier `--include-prod-env` run).
+
+Known-heavy build/dependency dirs (`node_modules`, `.venv`, `venv`, `vendor/bundle`, `tmp`,
+`dist`, `build`, `.next`, `.nuxt`, `target`, `__pycache__`, `.pytest_cache`, `.ruff_cache`,
+`.mypy_cache`, `coverage`, `.git`) and the worktree dirs themselves (`.worktrees`,
+`.claude/worktrees`) are skipped. The script uses `git ls-files --others --ignored
 --directory`, so a fully-ignored `node_modules/` is one entry to skip, not 40k files to walk.
 
-These are **copies, not commits** — the secrets land in the worktree's working tree (itself
-gitignored there too) so the app runs; they're never staged. If a repo carries a gitignored dir
-you *do* want (uploads, fixtures) it comes along automatically unless its name is on the heavy
-list; if it's huge and unwanted, delete it from the worktree after.
+**A write to a linked file lands in the main checkout.** A tool that rewrites `.env.local` in
+place from inside the worktree (`vercel env pull`, a setup script that appends a key) changes
+the main checkout's file, and every other worktree sees the change. A tool that writes a new
+file and renames it over the old one replaces the link with a worktree-only copy instead. When a
+worktree needs its own value, delete the link (`rm .env.local`) and write a real file; keep
+per-worktree ports and database names in `mise.local.toml` (below), not in `.env`.
+
+None of this is ever staged: the links and copies are gitignored in the worktree too. If a repo
+carries a gitignored dir you *do* want (uploads, fixtures) it comes along automatically unless
+its name is on the heavy list; if it's huge and unwanted, delete it from the worktree after.
 
 ## Per-worktree isolation
 
-Copying `.env` verbatim means every worktree points at the **same** port and the **same**
+Linking `.env` means every worktree points at the **same** port and the **same**
 database — so two dev servers fight over `:3000` and parallel migrations stomp one shared DB.
 Opt in by committing a `.worktree-isolate.conf` at the repo root; `setup-worktree.sh` then hands
 off to `isolate-worktree.sh`, which allocates each worktree a stable, collision-free offset and
 writes the derived values into a gitignored `mise.local.toml` overlay at the repo root, which
-mise reads whichever path the committed config lives at (the copied `.env` is never touched).
+mise reads whichever path the committed config lives at (the linked `.env` is never touched).
 
 ```sh
 # .worktree-isolate.conf — committed; declares what to isolate (ports/hostnames aren't secrets)

@@ -8549,7 +8549,7 @@ def test_worktree_provision_lists_only_the_state_the_app_reads(tmp_path, with_en
     main_repo.mkdir()
     run = init_git_repo(main_repo)
     (main_repo / ".gitignore").write_text(
-        "__pycache__/\nplans/automation-reviews/\n.ruby-lsp/\n.env\n"
+        "__pycache__/\nplans/automation-reviews/\n.ruby-lsp/\n.env\n.env.prod\n*.bak*\n"
     )
     for rel in ["tests/test_a.py", "plans/notes.md", "plugins/x/lib/a.py"]:
         (main_repo / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -8561,6 +8561,9 @@ def test_worktree_provision_lists_only_the_state_the_app_reads(tmp_path, with_en
         "plugins/x/lib/__pycache__/a.pyc",
         "plans/automation-reviews/r.md",
         ".ruby-lsp/cache",
+        # setup-worktree.sh skips these on purpose, so they are never "missing".
+        ".env.prod",
+        "plans/notes.md.bak",
         *([".env"] if with_env else []),
     ]:
         (main_repo / rel).parent.mkdir(parents=True, exist_ok=True)
