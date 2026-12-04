@@ -268,3 +268,29 @@ Noticed 2026-10-28 while provisioning a BlackLightning worktree:
   after ask/tell ("tell Ruff to ignore it"). It blocks "Want me to commit this?" and asks about
   Asana tasks, which name no one-way word. Replayed over 1,487 turn-ending messages in 200
   transcripts it fires on 62 (4.2%); read a sample before tuning.
+
+Noticed 2026-12-01 by the commit digest, from the Claude Code 2.1.333 changelog. Each needs
+CI's pinned CLI (`.github/claude-cli`, 2.1.323) moved to 2.1.333 or later first, for the type
+check, and a fallback or a stated floor for users on older builds:
+
+- **`$.store` compare-and-set** (`ifVersion`). `nudgeOutcomes` is written by every session of
+  the plugin, so two sessions ending together can drop each other's records (the session-start
+  sweep only repairs it later). The asks mod's `refresh` and `deliver` race the same way across
+  sessions. The in-process `changeFacts`/`changePane` queues can stay; CLAUDE.md's "the store
+  has no compare-and-set" then needs rewording.
+- **`$.fs` compare-and-set** for `~/.claude/automation-review/stop-nudges.json`, which every
+  `--plugin-dir` copy merges into (`exportedRecords`).
+- **`$.state.set(…, { lasts: "transcript" })`** for the status pane and `emailsAllowedTo`: both
+  are lost on resume today, so a resumed session shows an empty pane and asks again about an
+  address already allowed for it.
+- **`next.origin.isByPerson`** could replace the pane's `typedFrom` origin list
+  (`composer`/`bridge`/`sdk`), which also counts an SDK host's relayed text as typed. The asks
+  mod's button prompts can pass `consent` so they count as turns the person started.
+- **`session.end` now also fires with reason `unload`** (plugin turned off, or a restart such as
+  `/tui`). `closeNudges` resolves pending nudges as `unknown` there; check that a restart in
+  mid-session doesn't close nudges the next Stop would have resolved.
+- **The Ask render site** draws above a tool's permission prompt. In a team organization the
+  guard's question reaches Claude Code's own prompt with no explanation; probe whether a render
+  hook there survives `cc-plugin-sec-default`, which sends `classic.*` past user mods.
+- **`$.session.waitUntil`** keeps `claude -p` alive up to 30 s for a mod's work: the
+  session-end nudge log write is the one write a headless exit can cut off.
