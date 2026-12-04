@@ -675,7 +675,8 @@ reminder_has_code_file() {
 
 # Repo-relative files this session's write tools touched, subagents' via the facts, into
 # SESSION_OWN_PATHS. Returns 1 with no transcript, facts or python3: count nothing then,
-# since other sessions share the checkout. Bash writes have no record and don't count.
+# since other sessions share the checkout. A Bash write counts when the file changed after
+# the session start and a successful command or a scratch script of this session names it.
 reminder_session_own_paths() {
   if [ -z "${_REMINDER_OWN_READ:-}" ]; then
     _REMINDER_OWN_READ=1

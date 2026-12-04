@@ -332,9 +332,9 @@ def path_written(transcript_path, facts_path, pattern, command_pattern=None):
     return False
 
 
-def _written_paths(transcript_path):
-    """file_path of each write-tool call in one transcript whose result was not an error:
-    a denied Edit or an old_string miss changed nothing."""
+def _transcript_calls(transcript_path):
+    """(name, input) of each tool call in one transcript whose result was not an error:
+    a denied Edit, an old_string miss or a failed command changed nothing."""
     calls, failed = [], set()
     for line in _transcript_lines(transcript_path):
         try:
@@ -348,23 +348,62 @@ def _written_paths(transcript_path):
                 continue
             if block.get("type") == "tool_result" and block.get("is_error"):
                 failed.add(block.get("tool_use_id"))
-            elif block.get("type") == "tool_use" and block.get("name") in _WRITE_TOOLS:
-                given = block.get("input")
-                if isinstance(given, dict):
-                    path = given.get("file_path") or given.get("notebook_path")
-                    calls.append((block.get("id"), path))
-    return [path for call_id, path in calls if call_id is None or call_id not in failed]
+            elif block.get("type") == "tool_use" and isinstance(
+                block.get("input"), dict
+            ):
+                calls.append((block.get("id"), block.get("name"), block["input"]))
+    return [
+        (name, given) for cid, name, given in calls if cid is None or cid not in failed
+    ]
+
+
+# A script or patch written outside the repo (a scratchpad) is how a multi-file edit names
+# its targets; a repo file naming another repo path is ordinary code.
+_PATCH_EXTS = (".patch", ".diff")
+
+
+def _changed_since_start(root, since):
+    """Repo-relative files changed in the checkout (porcelain, every untracked file, and
+    commits since `since`) whose mtime is at or after the session start."""
+    epoch = session_start_epoch(since)
+    if epoch is None:
+        return []
+    base = ["-C", root, "-c", "core.quotePath=false"]
+    paths = []
+    entries = iter(git([*base, "status", "--porcelain", "-z", "-uall"]).split("\0"))
+    for entry in entries:
+        if not entry:
+            continue
+        if "R" in entry[:2] or "C" in entry[:2]:
+            next(entries, None)
+        paths.append(entry[3:])
+    log = [*base, "log", f"--since={since}", "--name-only", "--format="]
+    paths += git(log).splitlines()
+    return _modified_since(sorted({p for p in paths if p}), epoch, root)
+
+
+def _named_in(text, rel, root, top):
+    """True when `text` names the repo file `rel` as a whole path."""
+    for form in {rel, os.path.join(top, rel), os.path.join(root, rel)}:
+        if form in text and re.search(
+            rf"(?<![\w.-]){re.escape(form)}(?![\w/-])(?!\.\w)", text
+        ):
+            return True
+    return False
 
 
 def session_own_paths(transcript_path, facts_path, root):
     """Paths under the repo `root`, relative to it, that this session's own write tools
     touched: Write/Edit/MultiEdit/NotebookEdit calls that did not fail, in the transcript and
-    its subagents' transcripts, plus the mod's facts. None when no source exists.
+    its subagents' transcripts, plus the mod's facts. Also a file changed since the session
+    started that one of its successful Bash commands names (sed -i, a formatter), or a
+    script or patch it wrote outside the repo names. None when no source exists.
 
     Several sessions share one checkout, so git status, `git log --since` and mtimes all
     include other sessions' work; these calls are the only record that is this session's.
     None means "cannot tell", and the Stop hooks then stay silent rather than count the
-    whole checkout."""
+    whole checkout. Ownership is per file: another session's lines in a file this one
+    touched still count."""
     have_transcript = bool(transcript_path) and os.path.isfile(transcript_path)
     facts = None
     if facts_path:
@@ -375,7 +414,7 @@ def session_own_paths(transcript_path, facts_path, root):
             facts = None
     if not have_transcript and facts is None:
         return None
-    raw = []
+    raw, calls = [], []
     if isinstance(facts, dict):
         for repo in facts.get("repos") or []:
             files = repo.get("files") if isinstance(repo, dict) else None
@@ -386,17 +425,49 @@ def session_own_paths(transcript_path, facts_path, root):
         sub = os.path.join(os.path.splitext(transcript_path)[0], "subagents")
         extra = sorted(glob.glob(os.path.join(glob.escape(sub), "*.jsonl")))
         for path in [transcript_path, *extra]:
-            raw.extend(_written_paths(path))
+            calls.extend(_transcript_calls(path))
     # realpath on both sides: macOS reports /private/var for a /var checkout
     top = os.path.realpath(root)
-    own = set()
-    for path in raw:
+
+    def in_repo(path):
         if not isinstance(path, str) or not path:
-            continue
+            return None
         rel = os.path.relpath(os.path.realpath(os.path.join(root, path)), top)
-        if rel not in (".", "..") and not rel.startswith("../"):
-            own.add(rel)
+        return None if rel in (".", "..") or rel.startswith("../") else rel
+
+    texts = []
+    for name, given in calls:
+        if name == "Bash":
+            texts.append(str(given.get("command") or ""))
+        elif name in _WRITE_TOOLS:
+            path = given.get("file_path") or given.get("notebook_path")
+            raw.append(path)
+            if isinstance(path, str) and (
+                in_repo(path) is None or path.endswith(_PATCH_EXTS)
+            ):
+                texts.append(_script_text(path, given))
+    own = {rel for rel in map(in_repo, raw) if rel}
+    blob = "\n".join(texts)
+    if blob.strip():
+        since = session_start(transcript_path)
+        for rel in _changed_since_start(root, since) if since else ():
+            if rel not in own and _named_in(blob, rel, root, top):
+                own.add(rel)
     return sorted(own)
+
+
+def _script_text(path, given):
+    """A written script's text: the file as it is now, else what the calls wrote."""
+    try:
+        if os.path.getsize(path) <= MAX_READ_BYTES:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                return fh.read()
+    except OSError:
+        pass
+    edits = given.get("edits") if isinstance(given.get("edits"), list) else []
+    parts = [given.get("content"), given.get("new_string")]
+    parts += [e.get("new_string") for e in edits if isinstance(e, dict)]
+    return "\n".join(p for p in parts if isinstance(p, str))
 
 
 def memory_written(transcript_path, facts_path=None):

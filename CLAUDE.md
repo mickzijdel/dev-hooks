@@ -343,7 +343,9 @@ session-status pane, which reads the same end report for one session. Rules lear
   growth; over `REMINDER_CODE_EXTS` — the growth signal,
   and the shared half of compress-comments-reminder's comment count). Both keep only the files
   `reminder_session_own_paths` lists — those this session's own Write/Edit/MultiEdit/NotebookEdit
-  calls touched, from the transcript and the mod's facts — and count nothing when neither
+  calls touched, from the transcript, its subagents' transcripts and the mod's facts, plus
+  files changed since the session started that a successful Bash command or a scratch script
+  or patch it wrote outside the repo names; ownership is per file — and count nothing when neither
   exists: several sessions share one checkout, and git and mtimes can't tell their work apart
   (`tests/test_session_scope.py`). A Stop hook that reads git itself filters on the same list
   (debug-leftover, missing-test); only verify-work takes `reminder_session_files --any-writer`,

@@ -333,7 +333,10 @@ $ claude
   `git diff HEAD` plus the full contents of untracked files), so committed/pre-existing debug
   statements are ignored — committing or removing the lines clears the nudge. Like
   missing-test, big-change, review and compress-comments reminders, it counts only files this
-  session's own Write/Edit calls touched, never another session's in the same checkout. It runs only in
+  session's own work, never another session's in the same checkout: files its Write/Edit
+  calls touched, and files changed since it started that one of its successful Bash commands
+  (`sed -i`, a formatter) or a script or patch it wrote outside the repo names. Ownership is
+  per file, not per line: another session's lines in a file this session touched count too. It runs only in
   a git repo, excludes test files, and fires at most once per session (its sentinel in the
   transcript suppresses a re-fire). Silence it with `DEV_HOOKS_DEBUG_LEFTOVER=false` (in
   `.claude/settings.local.json` `"env"`).
@@ -437,9 +440,8 @@ $ claude
   (`reminder_session_files`: tracked changes from `git status --porcelain`, files committed
   since the session started, and untracked files created since then, counted one by one even
   inside a brand-new directory; added lines from one diff against the last pre-session
-  commit). Only files this session's own Write/Edit calls touched count (a subagent's too,
-  through the mod's facts), so uncommitted work another session left in the same checkout
-  doesn't block. It
+  commit). Only this session's own files count (see debug-leftover above for the rule), so
+  uncommitted work another session left in the same checkout doesn't block. It
   fires (blocks the stop, once per session via a transcript
   sentinel) only above the thresholds (`DEV_HOOKS_BIG_CHANGE_FILES` default 25,
   `DEV_HOOKS_BIG_CHANGE_LINES` default 800) and stays silent when `.claude/current_plan.md`

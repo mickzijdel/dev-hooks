@@ -101,6 +101,74 @@ def _blocked(r):
     return bool(r.stdout.strip()) and json.loads(r.stdout).get("decision") == "block"
 
 
+def _tool_call(name, given, call_id="c"):
+    block = {"type": "tool_use", "name": name, "id": call_id, "input": given}
+    return json.dumps({"message": {"content": [block]}})
+
+
+def _add_lines(stdin, lines):
+    with open(json.loads(stdin)["transcript_path"], "a") as fh:
+        fh.write("\n".join(lines) + "\n")
+    return stdin
+
+
+ALL_OTHER = [OTHER_COMMITTED, *OTHER_FILES]
+
+
+@pytest.mark.parametrize("name", HOOK_NAMES)
+def test_files_a_bash_command_named_count(tmp_path, name):
+    # sed -i, perl -pi, a formatter: no Write call, but this session's command names them
+    repo = _shared_checkout(tmp_path)
+    stdin = _payload(tmp_path, repo, ["config.json"])
+    command = "sed -i '' 's/a/b/' " + " ".join(f"./{p}" for p in ALL_OTHER)
+    _add_lines(stdin, [_tool_call("Bash", {"command": command})])
+    assert _blocked(_run(name, repo, stdin, tmp_path))
+
+
+@pytest.mark.parametrize("name", HOOK_NAMES)
+def test_files_a_scratch_script_named_count(tmp_path, name):
+    # Mick's CLAUDE.md: multi-file edits go through a scratchpad script
+    repo = _shared_checkout(tmp_path)
+    stdin = _payload(tmp_path, repo, ["config.json"])
+    script = tmp_path / "scratch" / "edit.py"
+    body = "".join(f"edit({str(repo / p)!r})\n" for p in ALL_OTHER)
+    _add_lines(
+        stdin,
+        [
+            _tool_call("Write", {"file_path": str(script), "content": body}, "w1"),
+            _tool_call("Bash", {"command": f"python3 {script}"}, "b1"),
+        ],
+    )
+    assert _blocked(_run(name, repo, stdin, tmp_path))
+
+
+def _failed_bash(command, call_id):
+    result = {"type": "tool_result", "tool_use_id": call_id, "is_error": True}
+    return [
+        _tool_call("Bash", {"command": command}, call_id),
+        json.dumps({"message": {"role": "user", "content": [result]}}),
+    ]
+
+
+@pytest.mark.parametrize("name", HOOK_NAMES)
+def test_a_failed_bash_command_claims_nothing(tmp_path, name):
+    repo = _shared_checkout(tmp_path)
+    stdin = _payload(tmp_path, repo, ["config.json"])
+    _add_lines(stdin, _failed_bash("sed -i '' 's/a/b/' " + " ".join(ALL_OTHER), "b1"))
+    assert not _blocked(_run(name, repo, stdin, tmp_path))
+
+
+@pytest.mark.parametrize("name", HOOK_NAMES)
+def test_a_named_file_unchanged_since_the_start_does_not_count(tmp_path, name):
+    # `cat other/mod_0.js` names a file another session changed before this one started
+    repo = _shared_checkout(tmp_path)
+    for rel in ALL_OTHER:
+        os.utime(repo / rel, (1690000000, 1690000000))  # 2023-07, before STARTED
+    stdin = _payload(tmp_path, repo, ["config.json"])
+    _add_lines(stdin, [_tool_call("Bash", {"command": "cat " + " ".join(ALL_OTHER)})])
+    assert not _blocked(_run(name, repo, stdin, tmp_path))
+
+
 @pytest.mark.parametrize("name", HOOK_NAMES)
 def test_another_sessions_files_do_not_count(tmp_path, name):
     repo = _shared_checkout(tmp_path)
