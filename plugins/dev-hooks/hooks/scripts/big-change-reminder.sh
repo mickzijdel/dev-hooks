@@ -4,8 +4,8 @@
 # Stop: when the session's own change is very large, committed and uncommitted together,
 # nudge Claude (blocks the stop) to slow down — commit in smaller pieces, get a review, and consider
 # plan mode for the next chunk. Aimed at people new to coding, for whom a 2000-line
-# uncommitted diff is hard to review and easy to lose. Inherited dirt counts once the
-# session has touched the repo; dirt alone stays silent.
+# uncommitted diff is hard to review and easy to lose. Only files this session's own tool
+# calls wrote count: other sessions' work in a shared checkout does not.
 #
 # Stays silent when a multi-session plan is already in progress (.claude/current_plan.md
 # exists) — that means the work is already being driven deliberately. Fires at most once per
@@ -32,32 +32,13 @@ git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
 
 # Committed work counts too — see reminder_session_files.
 reminder_session_files
-PORCELAIN=$CHANGED
-CHANGED=$SESSION_FILES
-[ -z "$CHANGED" ] && exit 0
-# mtime, not the transcript: sed, formatters and scaffolds edit without Write/Edit
-if [ -z "$SESSION_OWN_FILES" ]; then
-  reminder_session_since
-  mapfile -t porcelain <<<"$PORCELAIN"
-  touched=$(
-    python3 - "$REMINDER_LIB_DIR" "$REPLY" "$(git rev-parse --show-toplevel)" "${porcelain[@]}" <<'PYEOF'
-import sys
-
-sys.dont_write_bytecode = True
-sys.path.insert(0, sys.argv[1])
-from hook_helpers import changed_since
-
-print("\n".join(changed_since(sys.argv[2], sys.argv[4:], sys.argv[3])))
-PYEOF
-  ) || touched=unknown # a failed check over-reports rather than going quiet
-  [ -n "$touched" ] || exit 0
-fi
+[ -z "$SESSION_FILES" ] && exit 0
 
 # Both counts come from the session view, not the working tree: a session that committed
 # as it went has a clean tree, and counting only porcelain reported 0 files / 0 lines for
 # exactly the large changes this hook exists to catch.
 files=$(printf '%s\n' "$SESSION_FILES" | grep -c .)
-reminder_session_added_lines .
+reminder_session_added_lines '*'
 lines=$(printf '%s\n' "$REPLY" | grep -c .)
 
 FILES_THRESHOLD=${DEV_HOOKS_BIG_CHANGE_FILES:-25}

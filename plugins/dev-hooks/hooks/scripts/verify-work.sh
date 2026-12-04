@@ -40,8 +40,8 @@ git rev-parse --git-dir >/dev/null 2>&1 || exit 0
 # Collect changed code files (staged + unstaged vs HEAD)
 # Files this session touched, committed ones included: CLAUDE.md mandates commit-as-you-go,
 # so a porcelain-only gate would skip verification on exactly the sessions that finished
-# their work properly.
-reminder_session_files
+# their work properly. --any-writer: a test broken by sed or a formatter still counts.
+reminder_session_files --any-writer
 CHANGED=$SESSION_FILES
 [ -z "$CHANGED" ] && exit 0
 

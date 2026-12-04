@@ -13,6 +13,7 @@ Import from a heredoc by passing this directory as an argv:
 
 import datetime
 import fnmatch
+import glob
 import itertools
 import json
 import os
@@ -80,6 +81,8 @@ def session_start_epoch(since):
     # so leaving it to the parser makes the answer depend on the interpreter.
     if re.match(r"[^T ]+[T ]24", since):
         return None
+    # fromisoformat takes a trailing Z only from 3.11; macOS ships 3.9
+    since = re.sub(r"Z$", "+00:00", since)
     try:
         return int(datetime.datetime.fromisoformat(since).timestamp())
     except Exception:  # noqa: BLE001 - a hook gets None for any bad stamp, never a traceback
@@ -119,15 +122,6 @@ def _modified_since(paths, epoch, root=""):
     return keep
 
 
-def changed_since(since, paths, root):
-    """Of `paths` (porcelain entries, relative to the repo `root`), those modified at or after
-    the session start: uncommitted work this session touched, by any tool, as against dirt an
-    earlier session left. All of them when the start is unknown; a deleted path has no mtime
-    and drops out."""
-    epoch = session_start_epoch(since)
-    return list(paths) if epoch is None else _modified_since(paths, epoch, root)
-
-
 # Skip an untracked file bigger than this when reading contents. A widened pathspec would
 # otherwise pull a multi-hundred-MB build artifact into memory at every Stop.
 MAX_READ_BYTES = 1_048_576
@@ -150,28 +144,43 @@ def untracked_text(since, pathspecs=()):
     return "".join(chunks)
 
 
-def new_lines():
-    """Yield (path, lineno, text) for every line Claude *newly introduced*: added lines in
-    `git diff HEAD` plus every line of untracked files. Pre-existing committed lines are
-    skipped, so committing or reverting clears whatever a Stop hook flagged. Used by the
-    debug-leftover Stop hook; kept as a shared walker so a second such hook doesn't
-    copy-paste it (jscpd runs at threshold 0)."""
+def new_lines(paths):
+    """Yield (path, lineno, text) for every line Claude *newly introduced* in `paths`
+    (repo-relative; run from the repo root): added lines in `git diff HEAD` plus every line
+    of untracked files. Pre-existing committed lines are skipped, so committing or
+    reverting clears whatever a Stop hook flagged. Used by the debug-leftover Stop hook;
+    kept as a shared walker so a second such hook doesn't copy-paste it (jscpd runs at
+    threshold 0)."""
+    if not paths:
+        return
+    specs = [f":(literal){p}" for p in paths]
     # Tracked edits vs HEAD (only when HEAD exists).
     if git(["rev-parse", "--verify", "HEAD"]).strip():
         cur, new_ln = None, None
-        for line in git(["diff", "HEAD", "--no-color", "--unified=0"]).splitlines():
+        diff = git(
+            ["-c", "core.quotePath=false", "diff", "HEAD", "--no-color", "--unified=0"]
+            + ["--", *specs]
+        )
+        for line in diff.splitlines():
             if line.startswith("+++ "):
-                p = line[4:]
-                cur = p.removeprefix("b/")
+                # git ends the name with a tab when it holds a space
+                cur = line[4:].removeprefix("b/").rstrip("\t")
             elif line.startswith("@@"):
                 m = re.search(r"\+(\d+)", line)
                 new_ln = int(m.group(1)) if m else None
-            elif line.startswith("+") and not line.startswith("+++"):
-                if cur is not None and new_ln is not None:
-                    yield cur, new_ln, line[1:]
-                    new_ln += 1
+            elif (
+                line.startswith("+")
+                and not line.startswith("+++")
+                and cur is not None
+                and new_ln is not None
+            ):
+                yield cur, new_ln, line[1:]
+                new_ln += 1
     # Untracked files: every line is new.
-    for f in git(["ls-files", "--others", "--exclude-standard"]).splitlines():
+    for f in git(
+        ["-c", "core.quotePath=false", "ls-files", "--others", "--exclude-standard"]
+        + ["--", *specs]
+    ).splitlines():
         if not f:
             continue
         try:
@@ -182,14 +191,14 @@ def new_lines():
             pass
 
 
-def collect_new_line_hits(keep, limit=15):
-    """Walk new_lines(), keep those where keep(path, text) is truthy, dedup by (path, line),
+def collect_new_line_hits(keep, paths, limit=15):
+    """Walk new_lines(paths), keep those where keep(path, text) is truthy, dedup by (path, line),
     and return up to `limit` formatted "  path:line: text" strings — with a trailing
     "  ... and N more" when truncated, or [] when nothing matched. Used by the
     debug-leftover Stop hook (jscpd runs at threshold 0)."""
     hits = []
     seen = set()
-    for path, lineno, text in new_lines():
+    for path, lineno, text in new_lines(paths):
         if not keep(path, text):
             continue
         key = (path, lineno)
@@ -321,6 +330,73 @@ def path_written(transcript_path, facts_path, pattern, command_pattern=None):
             if rule.search(str(text or "")):
                 return True
     return False
+
+
+def _written_paths(transcript_path):
+    """file_path of each write-tool call in one transcript whose result was not an error:
+    a denied Edit or an old_string miss changed nothing."""
+    calls, failed = [], set()
+    for line in _transcript_lines(transcript_path):
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        msg = rec.get("message", rec) if isinstance(rec, dict) else None
+        content = msg.get("content") if isinstance(msg, dict) else None
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_result" and block.get("is_error"):
+                failed.add(block.get("tool_use_id"))
+            elif block.get("type") == "tool_use" and block.get("name") in _WRITE_TOOLS:
+                given = block.get("input")
+                if isinstance(given, dict):
+                    path = given.get("file_path") or given.get("notebook_path")
+                    calls.append((block.get("id"), path))
+    return [path for call_id, path in calls if call_id is None or call_id not in failed]
+
+
+def session_own_paths(transcript_path, facts_path, root):
+    """Paths under the repo `root`, relative to it, that this session's own write tools
+    touched: Write/Edit/MultiEdit/NotebookEdit calls that did not fail, in the transcript and
+    its subagents' transcripts, plus the mod's facts. None when no source exists.
+
+    Several sessions share one checkout, so git status, `git log --since` and mtimes all
+    include other sessions' work; these calls are the only record that is this session's.
+    None means "cannot tell", and the Stop hooks then stay silent rather than count the
+    whole checkout."""
+    have_transcript = bool(transcript_path) and os.path.isfile(transcript_path)
+    facts = None
+    if facts_path:
+        try:
+            with open(facts_path, encoding="utf-8") as f:
+                facts = json.load(f)
+        except (OSError, ValueError):
+            facts = None
+    if not have_transcript and facts is None:
+        return None
+    raw = []
+    if isinstance(facts, dict):
+        for repo in facts.get("repos") or []:
+            files = repo.get("files") if isinstance(repo, dict) else None
+            if isinstance(files, list):
+                raw.extend(files)
+    if have_transcript:
+        # Claude Code keeps subagent transcripts in <session>/subagents/ beside the parent
+        sub = os.path.join(os.path.splitext(transcript_path)[0], "subagents")
+        extra = sorted(glob.glob(os.path.join(glob.escape(sub), "*.jsonl")))
+        for path in [transcript_path, *extra]:
+            raw.extend(_written_paths(path))
+    # realpath on both sides: macOS reports /private/var for a /var checkout
+    top = os.path.realpath(root)
+    own = set()
+    for path in raw:
+        if not isinstance(path, str) or not path:
+            continue
+        rel = os.path.relpath(os.path.realpath(os.path.join(root, path)), top)
+        if rel not in (".", "..") and not rel.startswith("../"):
+            own.add(rel)
+    return sorted(own)
 
 
 def memory_written(transcript_path, facts_path=None):

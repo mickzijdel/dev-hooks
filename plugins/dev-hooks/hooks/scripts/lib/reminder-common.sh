@@ -673,13 +673,35 @@ reminder_has_code_file() {
   return 1
 }
 
-# Every file this session touched — uncommitted (porcelain) AND committed since the
-# session started — one per line, into SESSION_FILES. Needs $TRANSCRIPT, so
-# reminder_stop_init must have run.
-#
-# Prefer this over reminder_changed_files for any "did Claude do work this session?" gate.
-# CLAUDE.md mandates commit-as-you-go, so by the time Stop fires the tree is usually clean
-# and a porcelain-only gate exits silently on exactly the sessions that did the most work.
+# Repo-relative files this session's write tools touched, subagents' via the facts, into
+# SESSION_OWN_PATHS. Returns 1 with no transcript, facts or python3: count nothing then,
+# since other sessions share the checkout. Bash writes have no record and don't count.
+reminder_session_own_paths() {
+  if [ -z "${_REMINDER_OWN_READ:-}" ]; then
+    _REMINDER_OWN_READ=1
+    _REMINDER_OWN_OK=1
+    SESSION_OWN_PATHS=$(
+      python3 - "$REMINDER_LIB_DIR" "${TRANSCRIPT:-}" "${DEV_HOOKS_FACTS_FILE:-}" \
+        "$(git rev-parse --show-toplevel 2>/dev/null)" <<'PYEOF' 2>/dev/null
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+from hook_helpers import session_own_paths
+
+paths = session_own_paths(sys.argv[2], sys.argv[3], sys.argv[4])
+if paths is None:
+    sys.exit(3)
+print("\n".join(paths))
+PYEOF
+    ) || {
+      _REMINDER_OWN_OK=""
+      SESSION_OWN_PATHS=""
+    }
+  fi
+  [ -n "$_REMINDER_OWN_OK" ]
+}
+
 # Untracked files modified since the session started, one per line; optional pathspecs
 # narrow it as `git ls-files -- <spec>` would.
 #
@@ -739,23 +761,41 @@ PYEOF
   done < <(git ls-files -z --others --exclude-standard -- "$@" 2>/dev/null | tr '\0' '\n')
 }
 
+# Every file this session touched — uncommitted (porcelain) AND committed since the
+# session started — one per line, into SESSION_FILES, kept to reminder_session_own_paths.
+# --any-writer skips that filter: verify-work must also see what sed or a formatter changed.
+# Needs $TRANSCRIPT, so reminder_stop_init must have run.
+#
+# Prefer this over reminder_changed_files for any "did Claude do work this session?" gate.
+# CLAUDE.md mandates commit-as-you-go, so by the time Stop fires the tree is usually clean
+# and a porcelain-only gate exits silently on exactly the sessions that did the most work.
 reminder_session_files() {
+  local own_only=1
+  [ "${1:-}" = --any-writer ] && own_only=""
+  SESSION_FILES=""
+  if [ -n "$own_only" ]; then
+    reminder_session_own_paths || return 0
+    [ -n "$SESSION_OWN_PATHS" ] || return 0
+  fi
   reminder_changed_files
   local committed="" untracked=""
   reminder_session_since
-  [ -n "$REPLY" ] && committed=$(git log --name-only --format= --since="$REPLY" 2>/dev/null)
+  # quotePath off: a quoted "caf\303\251.py" never matches the own path café.py
+  [ -n "$REPLY" ] &&
+    committed=$(git -c core.quotePath=false log --name-only --format= --since="$REPLY" 2>/dev/null)
   # Enumerated separately because porcelain collapses an untracked *directory* into one
   # entry, hiding every file inside it — and restricted to files touched since the session
   # started, or a long-standing untracked tree (a scratch dir, a vendored dump) would count
   # as this session's work in every session and trip the size gates on its own.
+  # From the root, so the paths are root-relative like porcelain's and the log's.
   # shellcheck disable=SC2119  # no pathspecs = every untracked file, by design.
-  untracked=$(reminder_untracked_since)
+  untracked=$(cd "$(git rev-parse --show-toplevel)" && reminder_untracked_since)
   # shellcheck disable=SC2034
   SESSION_FILES=$(printf '%s\n%s\n%s\n' "$CHANGED" "$committed" "$untracked" |
     grep -v '^$' | sort -u)
-  # porcelain may be inherited; commits and new untracked files are this session's
-  # shellcheck disable=SC2034
-  SESSION_OWN_FILES=$(printf '%s\n%s\n' "$committed" "$untracked" | grep -v '^$' | sort -u)
+  [ -n "$own_only" ] &&
+    SESSION_FILES=$(printf '%s\n' "$SESSION_FILES" | grep -Fx -f <(printf '%s\n' "$SESSION_OWN_PATHS"))
+  return 0
 }
 
 # Lines of code this session added, into $REPLY: the added side of one diff from the last
@@ -764,14 +804,29 @@ reminder_session_files() {
 # again each time a later commit rewrote it, so compressing comments read as growth.
 # The growth signal reminder_rearm compares against, and the shared half of
 # compress-comments-reminder's comment count (which filters these lines further).
-# Pass pathspecs to widen beyond code (big-change-reminder counts every file); with no
-# arguments it uses REMINDER_CODE_EXTS.
+# Pass globs to widen beyond code ("*" counts every file, as big-change-reminder does);
+# with no arguments it uses REMINDER_CODE_EXTS. Kept to reminder_session_own_paths.
 reminder_session_added_lines() {
   if [ "$#" -gt 0 ]; then
     CODE_GLOBS=("$@")
   else
     reminder_code_globs
   fi
+  local own=() path glob top
+  REPLY=""
+  reminder_session_own_paths || return 0
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    for glob in "${CODE_GLOBS[@]}"; do
+      # shellcheck disable=SC2053  # the glob is a pattern on purpose
+      if [[ $path == $glob ]]; then
+        own+=("$path")
+        break
+      fi
+    done
+  done <<<"$SESSION_OWN_PATHS"
+  [ "${#own[@]}" -gt 0 ] || return 0
+  top=$(git rev-parse --show-toplevel 2>/dev/null) || return 0
   local since base=HEAD
   reminder_session_since
   since=$REPLY
@@ -787,10 +842,13 @@ reminder_session_added_lines() {
     fi
   fi
   REPLY=$(
+    # own paths are repo-relative and literal, not pathspec globs
+    cd "$top" || exit 0
+    export GIT_LITERAL_PATHSPECS=1
     {
-      git diff "$base" --no-color -- "${CODE_GLOBS[@]}" 2>/dev/null |
+      git diff "$base" --no-color -- "${own[@]}" 2>/dev/null |
         grep -E '^\+' | grep -vE '^\+\+\+' | cut -c2-
-      reminder_untracked_text "${CODE_GLOBS[@]}"
+      reminder_untracked_text "${own[@]}"
     } | cat
   )
 }

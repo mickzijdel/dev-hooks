@@ -4,7 +4,8 @@
 # Stop hook: when Claude adds a NEW source file this session with no matching test file,
 # nudge it to add one (TDD / "Always Works"). Advisory — feeds back by blocking the stop; never edits.
 #
-# Only newly-added files are considered — untracked `??`, staged-added `A`, and files added
+# Only newly-added files this session's write tools touched are considered: untracked
+# `??`, staged-added `A`, and files added
 # by commits made since the session started (the transcript's first timestamp).
 # That last source is what makes the hook work at all under the commit-as-you-go workflow:
 # with a clean tree at Stop time, porcelain status alone reports nothing. Files added and
@@ -32,11 +33,15 @@ SENTINEL="[missing-test] new source files without tests this session"
 # Sets INPUT/TRANSCRIPT; exits 0 if the sentinel is already in the transcript.
 reminder_stop_init "$SENTINEL"
 
+reminder_session_own_paths || exit 0
+[ -n "$SESSION_OWN_PATHS" ] || exit 0
+mapfile -t OWN <<<"$SESSION_OWN_PATHS"
+
 reminder_session_since
 SINCE=$REPLY
 
 FINDINGS=$(
-  python3 - "$SELF_DIR/lib" "$SINCE" <<'PYEOF'
+  python3 - "$SELF_DIR/lib" "$SINCE" "${OWN[@]}" <<'PYEOF'
 import json
 import os
 import re
@@ -132,8 +137,8 @@ def added_paths():
     start is known, files added by commits made since. Deleted-again paths drop out via the
     exists() check, so a scratch file created and removed within the session stays quiet."""
     # -z: unquoted paths (plain porcelain quotes one holding a space), and a rename's
-    # source as a field of its own after the new path.
-    entries = iter(git(["status", "--porcelain", "-z"]).split("\0"))
+    # source as a field of its own after the new path. -uall: a new directory's files one by one.
+    entries = iter(git(["status", "--porcelain", "-z", "-uall"]).split("\0"))
     for entry in entries:
         if not entry:
             continue
@@ -144,20 +149,22 @@ def added_paths():
         if status != "??" and status[0] != "A":
             continue
         yield path
-    since = sys.argv[2] if len(sys.argv) > 2 else ""
+    since = sys.argv[2]
     if not since:
         return
     yield from git(
-        ["log", f"--since={since}", "--diff-filter=A", "--name-only", "--format="]
+        ["-c", "core.quotePath=false", "log", f"--since={since}"]
+        + ["--diff-filter=A", "--name-only", "--format="]
     ).splitlines()
 
 
-# Newly-added source files this session.
+# Newly-added source files this session's own tool calls wrote.
+own = set(sys.argv[3:])
 vendor_dirs = read_jscpd_dirs() or DEFAULT_VENDOR_DIRS
 missing = []
 seen = set()
 for path in added_paths():
-    if not path or path in seen:
+    if not path or path in seen or path not in own:
         continue
     seen.add(path)
     if not os.path.exists(os.path.join(TOPLEVEL, path) if TOPLEVEL else path):

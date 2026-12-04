@@ -75,6 +75,39 @@ def stop_allowed(r):
     return r.returncode == 0 and not stop_blocked(r)
 
 
+def _wrote_all(root):
+    """Write calls for every file under `root`, as a session that wrote them all leaves in
+    its transcript. The "this session's work" Stop hooks count only files the session's own
+    tool calls wrote; this lets a test reach the logic it is about.
+    tests/test_session_scope.py covers the scope itself."""
+    root = Path(root)
+    return [
+        json.dumps(
+            {
+                "message": {
+                    "content": [
+                        {
+                            "type": "tool_use",
+                            "name": "Write",
+                            "input": {"file_path": str(p)},
+                        }
+                    ]
+                }
+            }
+        )
+        for p in sorted(root.rglob("*"))
+        if p.is_file() and ".git" not in p.relative_to(root).parts
+    ]
+
+
+def _own_payload(root, started="2000-01-01T00:00:00.000Z"):
+    """A Stop payload whose transcript wrote every file under `root` (see _wrote_all)."""
+    transcript = Path(root).parent / f"{Path(root).name}-own.jsonl"
+    lines = [json.dumps({"timestamp": started}), *_wrote_all(root)]
+    transcript.write_text("\n".join(lines) + "\n")
+    return json.dumps({"transcript_path": str(transcript)})
+
+
 # ── dev-env-reminder.sh ─────────────────────────────────────────────────────────────
 def test_dev_env_reminder_silent_outside_git(tmp_path):
     r = run_hook("dev-env-reminder.sh", stdin=json.dumps({"cwd": str(tmp_path)}))
@@ -1914,7 +1947,8 @@ def _review_payload(tmp_path, extra_lines=None, started="2000-01-01T00:00:00.000
         }
     )
     transcript = tmp_path / "t.jsonl"
-    transcript.write_text("\n".join([listing, *(extra_lines or [])]) + "\n")
+    lines = [listing, *_wrote_all(tmp_path), *(extra_lines or [])]
+    transcript.write_text("\n".join(lines) + "\n")
     return json.dumps({"transcript_path": str(transcript), "session_id": tmp_path.name})
 
 
@@ -2006,12 +2040,12 @@ def test_review_reminder_nudges_small_change_only_once(tmp_path):
 def test_review_reminder_nudge_budget_is_per_repo(tmp_path):
     # One session stops in the main checkout and in its worktrees; spending the budget in
     # one must not silence the others, as the re-arm baselines already don't.
-    payload = _review_payload(tmp_path)
     repos = [tmp_path / "main", tmp_path / "worktree"]
     for repo in repos:
         repo.mkdir()
         init_git_repo(repo)
         (repo / "tiny.py").write_text("x = 1\n")
+    payload = _review_payload(tmp_path)
     assert stop_blocked(_run_review(repos[0], payload))
     assert stop_allowed(_run_review(repos[0], payload))
     assert stop_blocked(_run_review(repos[1], payload))
@@ -2085,7 +2119,9 @@ def _lib_probe(tmp_path, transcript, script, env=None):
 
 def _dated_transcript(tmp_path, started):
     t = tmp_path / "t.jsonl"
-    t.write_text(json.dumps({"timestamp": started}) + "\n")
+    t.write_text(
+        "\n".join([json.dumps({"timestamp": started}), *_wrote_all(tmp_path)]) + "\n"
+    )
     return t
 
 
@@ -2197,13 +2233,12 @@ def test_untracked_since_over_reports_without_python3(tmp_path):
     assert "new.py" in out and "old.py" in out
 
 
-def test_added_lines_over_reports_without_python3(tmp_path):
-    """The sibling of test_untracked_since_over_reports_without_python3. This helper had no
-    such guard, so a missing python3 dropped every untracked line — an empty count, which
-    silences the re-arming Stop hooks exactly as if the session had done no work."""
+def test_added_lines_counts_nothing_without_python3(tmp_path):
+    """Without python3 the session's own files cannot be read from the transcript. In a
+    checkout other sessions share, over-reporting would charge this session with their
+    work, so the count is empty."""
     init_git_repo(tmp_path)
     (tmp_path / "n.py").write_text("# a\n# b\n# c\n")
-    (tmp_path / "huge.py").write_text("# z\n" * 400_000)
     t = _dated_transcript(tmp_path, "2000-01-01T00:00:00.000Z")
     shim = _shim_dir(tmp_path, "python3", "#!/bin/sh\nexit 127\n")
     env = base_env(PATH=f"{shim}:{os.environ['PATH']}")
@@ -2213,8 +2248,7 @@ def test_added_lines_over_reports_without_python3(tmp_path):
         'reminder_session_added_lines; printf "%s\\n" "$REPLY" | grep -c .',
         env=env,
     )
-    # n.py's three lines; huge.py still excluded, so the size cap survives the fallback.
-    assert out == "3", f"expected 3 lines without python3, got {out}"
+    assert out == "0", f"expected no lines without python3, got {out}"
 
 
 @pytest.mark.parametrize(
@@ -2596,7 +2630,7 @@ def _stop_payload(tmp_path, extra_lines=None, started="2000-01-01T00:00:00.000Z"
             },
         }
     )
-    lines = [listing, *(extra_lines or [])]
+    lines = [listing, *_wrote_all(tmp_path), *(extra_lines or [])]
     transcript = tmp_path / "t.jsonl"
     transcript.write_text("\n".join(lines) + "\n")
     return json.dumps({"transcript_path": str(transcript), "session_id": tmp_path.name})
@@ -2715,6 +2749,7 @@ def test_compress_comments_silent_when_skill_already_ran(tmp_path):
     assert r.stdout.strip() == ""
     # ...but more comment lines after that skill run warrant a fresh reminder.
     _long_comment_file(tmp_path / "more.py")
+    payload = _stop_payload(tmp_path, extra_lines=[skill_line])
     r = _run_cc(tmp_path, payload)
     assert stop_blocked(r)
     assert_json_with(r.stdout, "[compress-comments-reminder]")
@@ -2754,6 +2789,7 @@ def test_compress_comments_skill_run_after_fire_absorbs_growth(tmp_path):
     assert r.stdout.strip() == ""
     # ...and growth after that rebase re-arms as usual.
     _long_comment_file(tmp_path / "later.py")
+    after_skill = _stop_payload(tmp_path, extra_lines=[_skill_line()])
     assert stop_blocked(_run_cc(tmp_path, after_skill))
 
 
@@ -2764,8 +2800,10 @@ def test_compress_comments_skill_run_before_fire_does_not_absorb(tmp_path):
     payload = _stop_payload(tmp_path, extra_lines=[old])
     assert stop_allowed(_run_cc(tmp_path, payload))  # seeded by the earlier run
     _long_comment_file(tmp_path / "more.py")
+    payload = _stop_payload(tmp_path, extra_lines=[old])
     assert stop_blocked(_run_cc(tmp_path, payload))
     _long_comment_file(tmp_path / "most.py")
+    payload = _stop_payload(tmp_path, extra_lines=[old])
     assert stop_blocked(_run_cc(tmp_path, payload))  # the old run predates both fires
 
 
@@ -2801,7 +2839,7 @@ def test_compress_comments_refires_when_comment_total_grows(tmp_path):
     assert stop_blocked(_run_cc(tmp_path, payload))
     _long_comment_file(tmp_path / "big.py")
     _commit_dated(tmp_path, run, "2025-06-01T00:00:00", "one large commit")
-    r = _run_cc(tmp_path, payload)
+    r = _run_cc(tmp_path, _stop_payload(tmp_path))
     assert stop_blocked(r)
     payload_json = assert_json_with(r.stdout, "[compress-comments-reminder]")
     assert "since the last reminder" in json.dumps(payload_json)
@@ -3474,7 +3512,7 @@ def test_debug_leftover_fires_on_new_debug_lines(tmp_path):
     r = run_hook(
         "debug-leftover-reminder.sh",
         cwd=tmp_path,
-        stdin=json.dumps({"transcript_path": "/nope"}),
+        stdin=_own_payload(tmp_path),
     )
     assert stop_blocked(r)
     payload = assert_json_with(r.stdout, "[debug-leftover]")
@@ -3491,7 +3529,7 @@ def test_debug_leftover_silent_for_preexisting_committed(tmp_path):
     r = run_hook(
         "debug-leftover-reminder.sh",
         cwd=tmp_path,
-        stdin=json.dumps({"transcript_path": "/nope"}),
+        stdin=_own_payload(tmp_path),
     )
     assert stop_allowed(r)
     assert r.stdout.strip() == ""
@@ -3503,7 +3541,7 @@ def test_debug_leftover_ignores_test_files(tmp_path):
     r = run_hook(
         "debug-leftover-reminder.sh",
         cwd=tmp_path,
-        stdin=json.dumps({"transcript_path": "/nope"}),
+        stdin=_own_payload(tmp_path),
     )
     assert stop_allowed(r)
     assert r.stdout.strip() == ""
@@ -3591,7 +3629,7 @@ def test_missing_test_fires_for_untested_new_file(tmp_path):
     r = run_hook(
         "missing-test-reminder.sh",
         cwd=tmp_path,
-        stdin=json.dumps({"transcript_path": "/nope"}),
+        stdin=_own_payload(tmp_path),
     )
     assert stop_blocked(r)
     assert_json_with(r.stdout, "[missing-test]")
@@ -3605,7 +3643,7 @@ def test_missing_test_fires_for_a_new_file_whose_name_has_a_space(tmp_path):
     r = run_hook(
         "missing-test-reminder.sh",
         cwd=tmp_path,
-        stdin=json.dumps({"transcript_path": "/nope"}),
+        stdin=_own_payload(tmp_path),
     )
     assert stop_blocked(r)
     assert_json_with(r.stdout, "my module.py")
@@ -3618,7 +3656,7 @@ def test_missing_test_silent_when_test_present(tmp_path):
     r = run_hook(
         "missing-test-reminder.sh",
         cwd=tmp_path,
-        stdin=json.dumps({"transcript_path": "/nope"}),
+        stdin=_own_payload(tmp_path),
     )
     assert stop_allowed(r)
     assert r.stdout.strip() == ""
@@ -3638,7 +3676,7 @@ def test_missing_test_silent_for_vendored_dirs(tmp_path, path):
     r = run_hook(
         "missing-test-reminder.sh",
         cwd=tmp_path,
-        stdin=json.dumps({"transcript_path": "/nope"}),
+        stdin=_own_payload(tmp_path),
     )
     assert stop_allowed(r)
     assert r.stdout.strip() == ""
@@ -3652,7 +3690,7 @@ def test_missing_test_silent_for_minified_file(tmp_path):
     r = run_hook(
         "missing-test-reminder.sh",
         cwd=tmp_path,
-        stdin=json.dumps({"transcript_path": "/nope"}),
+        stdin=_own_payload(tmp_path),
     )
     assert stop_allowed(r)
     assert r.stdout.strip() == ""
@@ -3674,7 +3712,7 @@ def test_missing_test_reads_jscpd_ignore_at_runtime(tmp_path, jscpd_key):
     r = run_hook(
         "missing-test-reminder.sh",
         cwd=tmp_path,
-        stdin=json.dumps({"transcript_path": "/nope"}),
+        stdin=_own_payload(tmp_path),
     )
     assert stop_blocked(r)
     assert "bar.py" in r.stdout
@@ -6555,7 +6593,7 @@ def test_big_change_silent_outside_git(tmp_path):
     r = run_hook(
         "big-change-reminder.sh",
         cwd=tmp_path,
-        stdin=json.dumps({"transcript_path": "/nope"}),
+        stdin=_own_payload(tmp_path),
     )
     assert stop_allowed(r)
     assert r.stdout.strip() == ""
@@ -6567,7 +6605,7 @@ def test_big_change_silent_under_threshold(tmp_path):
     r = run_hook(
         "big-change-reminder.sh",
         cwd=tmp_path,
-        stdin=json.dumps({"transcript_path": "/nope"}),
+        stdin=_own_payload(tmp_path),
     )
     assert stop_allowed(r)
     assert r.stdout.strip() == ""
@@ -6579,7 +6617,7 @@ def test_big_change_fires_over_threshold(tmp_path):
     r = run_hook(
         "big-change-reminder.sh",
         cwd=tmp_path,
-        stdin=json.dumps({"transcript_path": "/nope"}),
+        stdin=_own_payload(tmp_path),
         env=_big_change_env(),
     )
     assert stop_blocked(r)
@@ -6597,7 +6635,7 @@ def test_big_change_counts_files_inside_untracked_dirs(tmp_path):
     r = run_hook(
         "big-change-reminder.sh",
         cwd=tmp_path,
-        stdin=json.dumps({"transcript_path": "/nope"}),
+        stdin=_own_payload(tmp_path),
         env=_big_change_env(
             DEV_HOOKS_BIG_CHANGE_FILES="3", DEV_HOOKS_BIG_CHANGE_LINES="9999"
         ),
@@ -6606,7 +6644,7 @@ def test_big_change_counts_files_inside_untracked_dirs(tmp_path):
     assert_json_with(r.stdout, "[big-change]")
 
 
-def _big_change_dirty(tmp_path, *, touched_now=(), staged_new=(), cwd=""):
+def _big_change_dirty(tmp_path, *, touched_now=(), staged_new=(), wrote=(), cwd=""):
     # page.md, sub/other.md: dirt from an earlier session, mtime before the start
     run = init_git_repo(tmp_path)
     (tmp_path / "sub").mkdir()
@@ -6634,8 +6672,9 @@ def _big_change_dirty(tmp_path, *, touched_now=(), staged_new=(), cwd=""):
         (tmp_path / name).write_text("generated\n")
         run("add", name)
     start = json.dumps({"type": "user", "timestamp": "2021-01-01T00:00:00.000Z"})
+    writes = [line for line in _wrote_all(tmp_path) if any(n in line for n in wrote)]
     transcript = make_transcript(
-        tmp_path.parent / f"{tmp_path.name}.jsonl", extra_lines=[start]
+        tmp_path.parent / f"{tmp_path.name}.jsonl", extra_lines=[start, *writes]
     )
     return run_hook(
         "big-change-reminder.sh",
@@ -6654,19 +6693,33 @@ def test_big_change_silent_for_dirt_an_earlier_session_left(tmp_path):
 @pytest.mark.parametrize(
     "case",
     [
-        # sed, a formatter or a codemod: no Write/Edit in the transcript, but a new mtime
-        {"touched_now": ("page.md",)},
-        # a scaffold followed by `git add -A`
-        {"staged_new": ("gen.rb",)},
+        {"touched_now": ("page.md",), "wrote": ("page.md",)},
         # porcelain paths are relative to the repo root, not to a subdirectory cwd
-        {"touched_now": ("page.md",), "cwd": "sub"},
+        {"touched_now": ("page.md",), "wrote": ("page.md",), "cwd": "sub"},
     ],
-    ids=["bash-edit", "staged-scaffold", "from-subdir"],
+    ids=["write-call", "from-subdir"],
 )
 def test_big_change_fires_when_session_touched_the_dirt(tmp_path, case):
     r = _big_change_dirty(tmp_path, **case)
     assert stop_blocked(r)
     assert_json_with(r.stdout, "[big-change]")
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        # sed, a formatter or a codemod: a new mtime, but in a shared checkout another
+        # session's sed looks the same, and no record says whose it was
+        {"touched_now": ("page.md",)},
+        # a scaffold followed by `git add -A`
+        {"staged_new": ("gen.rb",)},
+    ],
+    ids=["bash-edit", "staged-scaffold"],
+)
+def test_big_change_silent_for_changes_no_write_call_made(tmp_path, case):
+    r = _big_change_dirty(tmp_path, **case)
+    assert stop_allowed(r)
+    assert r.stdout.strip() == ""
 
 
 def test_big_change_silent_with_plan_in_progress(tmp_path):
@@ -6678,7 +6731,7 @@ def test_big_change_silent_with_plan_in_progress(tmp_path):
     r = run_hook(
         "big-change-reminder.sh",
         cwd=tmp_path,
-        stdin=json.dumps({"transcript_path": "/nope"}),
+        stdin=_own_payload(tmp_path),
         env=_big_change_env(),
     )
     assert stop_allowed(r)
@@ -6691,7 +6744,7 @@ def test_big_change_silent_when_opted_out(tmp_path):
     r = run_hook(
         "big-change-reminder.sh",
         cwd=tmp_path,
-        stdin=json.dumps({"transcript_path": "/nope"}),
+        stdin=_own_payload(tmp_path),
         env=_big_change_env(DEV_HOOKS_BIG_CHANGE="false"),
     )
     assert stop_allowed(r)
@@ -7192,7 +7245,7 @@ def test_stop_reminder_silent_when_opted_out(
     r = run_hook(
         script,
         cwd=tmp_path,
-        stdin=json.dumps({"transcript_path": "/nope"}),
+        stdin=_own_payload(tmp_path),
         env=base_env(**{opt_var: "false"}),
     )
     assert r.returncode == 0

@@ -341,7 +341,13 @@ session-status pane, which reads the same end report for one session. Rules lear
   (this session's net added code lines in `$REPLY`: one diff from the last pre-session commit
   to the working tree, never a sum of per-commit patches, which counted every rewrite as
   growth; over `REMINDER_CODE_EXTS` — the growth signal,
-  and the shared half of compress-comments-reminder's comment count),
+  and the shared half of compress-comments-reminder's comment count). Both keep only the files
+  `reminder_session_own_paths` lists — those this session's own Write/Edit/MultiEdit/NotebookEdit
+  calls touched, from the transcript and the mod's facts — and count nothing when neither
+  exists: several sessions share one checkout, and git and mtimes can't tell their work apart
+  (`tests/test_session_scope.py`). A Stop hook that reads git itself filters on the same list
+  (debug-leftover, missing-test); only verify-work takes `reminder_session_files --any-writer`,
+  since it runs the tests and must also see what sed or a formatter changed,
   `reminder_code_globs`/`reminder_is_code_file`/`reminder_has_code_file` (the one
   code-extension list — a hand-rolled copy drifts),
   `reminder_transcript_invoked [--since <epoch>] <sentinel> <needles…>` ($REPLY 0|1 — wraps the python

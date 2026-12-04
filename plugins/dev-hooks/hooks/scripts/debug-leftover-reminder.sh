@@ -7,7 +7,8 @@
 #
 # Only NEW lines are considered: added lines in `git diff HEAD` plus the full contents of
 # untracked files. Pre-existing debug lines (already committed, unchanged) are ignored, so
-# committing or removing the lines clears the nudge. Test files/dirs are excluded.
+# committing or removing the lines clears the nudge. Test files/dirs and files this
+# session's write tools did not touch are excluded.
 #
 # Fires at most once per session: its own sentinel string, once emitted, lands in the
 # transcript, and finding it there on a later Stop suppresses a re-fire (no Stop loop).
@@ -28,8 +29,13 @@ SENTINEL="[debug-leftover] new debug statements detected this session"
 # (already nudged this session — prevents a Stop loop).
 reminder_stop_init "$SENTINEL"
 
+reminder_session_own_paths || exit 0
+[ -n "$SESSION_OWN_PATHS" ] || exit 0
+cd "$(git rev-parse --show-toplevel)" || exit 0
+mapfile -t OWN <<<"$SESSION_OWN_PATHS"
+
 FINDINGS=$(
-  python3 - "$SELF_DIR/lib" <<'PYEOF'
+  python3 - "$SELF_DIR/lib" "${OWN[@]}" <<'PYEOF'
 import os
 import re
 import sys
@@ -61,7 +67,7 @@ def keep(path, text):
     return pat is not None and not is_test_path(path) and bool(pat.search(text))
 
 
-shown = collect_new_line_hits(keep)
+shown = collect_new_line_hits(keep, sys.argv[2:])
 if shown:
     print("\n".join(shown))
 PYEOF
