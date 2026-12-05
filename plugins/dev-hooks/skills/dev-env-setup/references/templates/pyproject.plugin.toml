@@ -27,11 +27,12 @@ package = false
 exclude-newer = "3 days"
 
 [tool.ruff]
-# Extensionless Python scripts (e.g. bin/foo) aren't discovered by `ruff check .`.
+# Extensionless Python scripts (e.g. scripts/foo) aren't discovered by `ruff check .`.
 # List the *Python* ones explicitly so a bare `ruff check .` covers them. Do NOT use a
-# blanket "bin/*" if bin/ also holds shell scripts — ruff would try to parse those as
-# Python and fail. (hk/CI lint these via shebang detection regardless of this setting.)
-extend-include = ["bin/your-python-cli"]
+# blanket "scripts/*" if that folder also holds shell scripts — ruff would try to parse those
+# as Python and fail. (hk/CI lint these via shebang detection regardless of this setting.)
+# Not bin/: claude.ai refuses a plugin with files in its root bin/ folder.
+extend-include = ["scripts/your-python-cli"]
 
 # dev-env v30: ruff's default rule set, minus UP031 everywhere and PLW1510 in tests.
 [tool.ruff.lint]
