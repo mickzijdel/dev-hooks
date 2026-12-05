@@ -165,7 +165,7 @@ proposing additions.
    whole-tree scan from failing on gitignored `.env`/`log/`/`*.key` — see "gitleaks
    whole-tree allowlist"), **and `claude-settings.json`** → `.claude/settings.json` (into an
    existing one, merge only `attribution.sessionUrl: false`).
-   Adjust specifics (default branch name, Python version). Extensionless CLIs like `bin/foo`
+   Adjust specifics (default branch name, Python version). Extensionless CLIs like `scripts/foo`
    are covered automatically by the shell template's shebang companion steps — no hk-glob
    surgery; just point `[tool.ruff] extend-include` at the Python ones (see the extensionless
    note in `references/standard.md`). The templates

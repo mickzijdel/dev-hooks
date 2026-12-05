@@ -230,10 +230,13 @@ duplication audits — runs on pre-commit (each glob-gated) and again in `check`
 > auto-fix clones, agents can run
 > `npx skills add https://github.com/kucherenko/jscpd --skill dry-refactoring`.
 
-> **Extensionless scripts (CC-plugin `bin/foo`, hooks) are linted by shebang — no glob
+> **Extensionless scripts (`bin/foo`, hook scripts) are linted by shebang — no glob
 > surgery needed.** hk's `shellcheck`/`shfmt`/`ruff` builtins match by extension (`**/*.sh`,
-> `**/*.py`), so they'd silently skip the extensionless executables plugin repos keep in
-> `bin/`. The shell template (`hk.shell.pkl`) therefore carries companion steps —
+> `**/*.py`), so they'd silently skip extensionless executables. **A Claude Code plugin keeps
+> none in its root `bin/`**: claude.ai refuses a plugin with files there, and `claude plugin
+> validate --strict` fails on one (Claude Code 2.1.336+). Put a plugin's scripts in
+> `hooks/scripts/` or `scripts/` and run them by path; an audit that finds a plugin `bin/`
+> flags it as a gap. The shell template (`hk.shell.pkl`) therefore carries companion steps —
 > `shellcheck-scripts`, `shfmt-scripts`, `ruff-check-scripts`, `ruff-format-scripts` — that
 > detect such files by **shebang on line 1 only** (`git ls-files | while read -r f; do head -n1
 > "$f" | grep -qE '^#!.*…' && printf '%s\n' "$f"; done`), the same way the `vulture` step already
