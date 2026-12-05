@@ -35,6 +35,10 @@ Part of the [dev-hooks marketplace](../../README.md), alongside `dev-hooks`,
 carries its precise upstream `source:` and `license:`; the shared license text lives at
 [`skills/matt-pocock-skills-LICENSE.txt`](skills/matt-pocock-skills-LICENSE.txt).
 
+`grill`, `brief-back`, `wait-what`, `thinking-toolbox` and `improve-codebase-architecture` talk with you
+turn by turn, so their frontmatter sets `background: false`: Claude Code (2.1.337+) then leaves
+them out of "Run in background", which would hand a question meant for you to a background run.
+
 ## Hooks
 
 These skills are model-invocable, but Claude tends to wait for an explicit ask. An advisory

@@ -1,5 +1,6 @@
 ---
 name: brief-back
+background: false
 description: Use at the start of any task the person hands you (research, a doc, code, a plan, a buying decision) to agree depth and done-when, and when they say "be thorough", "quick look", "go deep", or change the scope mid-task. Skip plain questions and lookups.
 ---
 
