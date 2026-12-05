@@ -1,5 +1,6 @@
 ---
 name: thinking-toolbox
+background: false
 description: Use when the user is choosing what to work on, planning, brainstorming, weighing a decision, stuck, avoiding a task, overcommitted, relying on a surprising claim, handling a crisis or a tense group situation, building something for other people, trying to build a habit, or reviewing how they work. Covers Adam Jones's 38 thinking tools.
 source: "distilled from https://adamjones.me/blog/thinking-tools-to-be-more-effective-at-anything/ and the 38 posts it links"
 ---

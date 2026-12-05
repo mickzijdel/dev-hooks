@@ -268,6 +268,9 @@ session-status pane, which reads the same end report for one session. Rules lear
   low-overhead" ever will.
 - **Completion criteria must be checkable** ("every modified file accounted for", not "be
   thorough") — a vague criterion invites stopping early.
+- **A skill that talks with the person turn by turn** (an interview, a guided walk-through) sets
+  `background: false` in its frontmatter, so "Run in background" (Claude Code 2.1.337+) can't send
+  its questions to a run nobody reads; `tests/test_skill_background.py` lists the ones that do.
 - Push material only some runs need into `references/*.md` (progressive disclosure); keep
   what every run needs in SKILL.md.
 - **A new or changed description ships with a headless trigger probe**, run from an empty

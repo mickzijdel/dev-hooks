@@ -1,5 +1,6 @@
 ---
 name: improve-codebase-architecture
+background: false
 description: Scan a codebase for deepening opportunities, present them as a visual HTML report, then grill through whichever one you pick.
 disable-model-invocation: true
 license: "MIT; copyright Matt Pocock; see ../matt-pocock-skills-LICENSE.txt"
