@@ -1605,3 +1605,31 @@ No rails-toolkit candidates.
 | Feed https://upliftai.substack.com/feed | fetch failed: proxy | Problem | Blocked by network policy. |
 | Feed https://claude.dev/rss.xml | fetch failed: proxy | Problem | Blocked by network policy. |
 | Page https://ai-automations-db.vercel.app/database | fetch failed: proxy | Problem | Blocked by network policy. |
+
+## 2026-12-05
+
+Sources scanned (7-day window; entries already logged on 2026-11-29 and 2026-12-01 are not repeated):
+- `nateberkopec/dotfiles`: 3 new commits (`8ba1a77`, `f800dc1`, `4497e87`).
+- `benthamite/dotfiles`: no commits since `aa2dd43` (logged 2026-11-29).
+- Feeds: Claude Code changelog 2.1.334–2.1.337 are new. ai-productivity-digest, upliftai Substack and claude.dev RSS could not be reached.
+- Pages: ai-automations-db.vercel.app/database could not be reached.
+
+PRs opened this run:
+- https://github.com/mickzijdel/rails-toolkit/pull/15: moves the hook scripts out of `bin/`, which claude.ai refuses and `validate --strict` fails on from 2.1.336.
+- https://github.com/mickzijdel/dev-hooks/pull/55: `background: false` on the five conversational thinking-tools skills (2.1.337's "Run in background" for skills).
+- https://github.com/mickzijdel/dev-hooks/pull/56: dev-env-setup stops steering plugin repos to `bin/` (2.1.336).
+
+| Suggestion | Source | Decision | Reasoning |
+|---|---|---|---|
+| Use `source` and `via` on the mod `session.stop` event to tell a Stop the module never saw (sent past it by `cc-plugin-sec-default`) without the `turn.start` mark-clearing workaround | Claude Code changelog 2.1.335 | Deferred | Could simplify the Stop takeover, but it can only be tested on a team-organization machine, where this module's `classic.Stop` never runs. Probe what `session.stop` reports there first. |
+| Record interrupted turns from the new `Interrupt` hook event in the status pane, so an interrupted turn's missing end report isn't read as "nothing to do" | Claude Code changelog 2.1.335 | Deferred | Worth doing if the pane misreads an interrupted turn. No report of that yet. |
+| Let `private-email-guard` treat MCP servers marked `built_in` (Claude Desktop's own, some of which run commands) differently from user-installed ones | Claude Code changelog 2.1.337 | Rejected | An address sent to a built-in server leaves the machine just the same. The guard asks by destination, not by who installed the server. |
+| `$.process.open` for a long-lived child process; `on()` inside `session.start`; `view.isScrolledBack`; `overflowY="scroll"` panes; picture-card Buttons; clickable paths in mod Markdown | Claude Code changelog 2.1.335–2.1.337 | Out of scope | New mod capabilities, but none fixes a known gap in dev-hooks or asks. The CI watch's `$.clock.after` polling could move to a held `gh run watch` process, but polling works and survives without one. |
+| Folder-level REVIEW.md files for /code-review | Claude Code changelog 2.1.334 | Duplicate | Same call as the root REVIEW.md, deferred on 2026-12-01: CLAUDE.md already carries the review rules. |
+| `claude -p` now exits 1 when auto mode could not check an action (`CLAUDE_CODE_DISABLE_UNCHECKED_ACTIONS_ERROR=1` opts out) | Claude Code changelog 2.1.337 | Rejected | The headless trigger probe in CLAUDE.md doesn't run in auto mode, and its exit code is already documented as meaningless. |
+| Hooks that reach out of their plugin folder with `../` fail in cloud sessions that load a repository's `.claude/skills` plugins | Claude Code changelog 2.1.335 | Rejected | Checked: every `../` in dev-hooks and writing hooks resolves inside the plugin's own folder. |
+| Move macOS E2E to hosted runners, skip launchd bootstrap with no GUI session; Neovim replacing VS Code; Syncthing via mise | nateberkopec commits `8ba1a77`, `f800dc1`, `4497e87` | Out of scope | Personal macOS machine setup and editor config. |
+| Feed https://epoch-research.github.io/ai-productivity-digest/feed.xml | fetch failed: proxy | Problem | Blocked by network policy. |
+| Feed https://upliftai.substack.com/feed | fetch failed: proxy | Problem | Blocked by network policy. |
+| Feed https://claude.dev/rss.xml | fetch failed: proxy | Problem | Blocked by network policy. |
+| Page https://ai-automations-db.vercel.app/database | fetch failed: proxy | Problem | Blocked by network policy. |
