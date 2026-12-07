@@ -926,6 +926,8 @@ def test_thinking_reminder_fires(tmp_path):
     assert_json_with(r.stdout, "thinking-tools:premortem")
     assert_json_with(r.stdout, "thinking-tools:brief-back")
     assert_json_with(r.stdout, "thinking-tools:the-algorithm")
+    assert_json_with(r.stdout, "thinking-tools:ea-mindset")
+    assert_json_with(r.stdout, "thinking-tools:question-the-numbers")
 
 
 def test_thinking_reminder_silent_when_opted_out(tmp_path):
