@@ -32,8 +32,10 @@ not a checklist.
    best alternative use of the same time or money (opportunity cost). Would it happen anyway,
    or through someone else: would the role be filled, the person move, the problem fix itself
    (replaceability)? And what does doing nothing actually cost?
-6. **What is the denominator?** Per person, per hour, per pound. "40 placements" means little
-   without what it took.
+6. **What is the denominator, and which resource binds?** Price options in the scarcest resource,
+   which is often staff time or attention, not money: a "cheap" £5k event that eats three
+   people's month can cost more than a £40k one somebody else runs. "40 placements" means
+   little without what it took.
 7. **Who or what is missing?** Selection, survivorship, non-response, the options nobody listed.
    The best option is often one not yet on the table: widen the set before you compare. Does
    someone already do this (neglectedness)? Joining or funding them may beat building.
