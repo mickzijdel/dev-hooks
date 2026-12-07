@@ -48,10 +48,12 @@ requests); prefer it when the API offers both.
 
 ## Skeleton (Python + httpx)
 
-To bootstrap from your minimized cURL, `curlconverter` (`uvx curlconverter` /
-[curlconverter.com](https://curlconverter.com)) emits ready `requests`/`httpx` code in one
-step — paste the cURL, get the call, then graft on the pagination/backoff below. Adapt, don't
-paste blind: fill in the minimized headers, the real endpoint, and the pagination fields.
+To bootstrap from your minimized cURL, `npx curlconverter --language python` (or
+[curlconverter.com](https://curlconverter.com), which converts in the browser) emits
+`requests` code in one step: swap `requests` for `httpx`, then graft on the
+pagination/backoff below. Keep a cURL that carries cookies or tokens off converters that send
+it to a server. Adapt, don't paste blind: fill in the minimized headers, the real endpoint,
+and the pagination fields.
 
 ```python
 # /// script
