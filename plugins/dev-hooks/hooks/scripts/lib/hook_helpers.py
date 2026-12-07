@@ -506,6 +506,44 @@ def human_turns(transcript_path, sentinel):
     return turns
 
 
+# The calls that make a session an overseer: it started agents, a workflow or sessions.
+DELEGATING_TOOLS = (
+    "Agent",
+    "Task",
+    "Workflow",
+    "mcp__ccd_session__start_session",
+    "mcp__ccd_session__hand_off_to_session",
+)
+
+
+def delegated(transcript_path):
+    """Did the main thread call one of DELEGATING_TOOLS? A tool_use walk of assistant
+    messages (a subagent's own calls are sidechain records or its own transcript), never a
+    name grep: the tool schemas and skill text name every tool in every session."""
+    for line in _transcript_lines(transcript_path):
+        if '"tool_use"' not in line:
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        if (
+            not isinstance(rec, dict)
+            or rec.get("type") != "assistant"
+            or rec.get("isSidechain")
+        ):
+            continue
+        content = (rec.get("message") or {}).get("content")
+        for block in content if isinstance(content, list) else []:
+            if (
+                isinstance(block, dict)
+                and block.get("type") == "tool_use"
+                and block.get("name") in DELEGATING_TOOLS
+            ):
+                return True
+    return False
+
+
 _SEGMENT_WRAPPERS = {"sudo", "command", "nohup", "time", "env", "exec"}
 _ASSIGNMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 

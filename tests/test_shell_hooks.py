@@ -7451,34 +7451,97 @@ def test_handoff_names_are_configurable_and_it_gives_one_pass(tmp_path):
     )
 
 
-# ── compaction-handoff.sh (SessionStart, matcher compact) ─────────────────────────────
-def _compacted(session="cmp", source="compact", **env):
-    stdin = json.dumps({"session_id": session, "source": source, "cwd": "/tmp"})
-    overrides = {"CLAUDE_CODE_ENTRYPOINT": None}
-    overrides.update(env)
-    return run_hook("compaction-handoff.sh", stdin=stdin, env=base_env(**overrides))
+# ── overseer-reminder.sh (PreToolUse Edit|Write|NotebookEdit) ─────────────────────────
+def _delegated(tool):
+    """A main-thread assistant message that calls `tool`."""
+    block = {"type": "tool_use", "id": f"d-{tool}", "name": tool, "input": {}}
+    return {"type": "assistant", "message": {"role": "assistant", "content": [block]}}
 
 
-def test_compaction_handoff_speaks_from_the_second_compaction():
-    first = _compacted()
-    assert first.returncode == 0 and first.stdout.strip() == ""
-    for n in (2, 3):
-        r = _compacted()
-        context = json.loads(r.stdout)["hookSpecificOutput"]
-        assert context["hookEventName"] == "SessionStart"
-        assert f"compacted {n} times" in context["additionalContext"]
-        assert "hand_off_to_session" in context["additionalContext"]
+def _overseer_edit(
+    tmp_path, path, *, calls=("Agent",), prompt="p1", sidechain=False, env=None, **extra
+):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    transcript = tmp_path / "t.jsonl"
+    if not transcript.exists():
+        lines = _turn(["Read"])
+        for tool in calls:
+            line = _delegated(tool)
+            if sidechain:
+                line["isSidechain"] = True
+            lines.append(line)
+        transcript.write_text("\n".join(json.dumps(x) for x in lines) + "\n")
+    payload = {
+        "session_id": "ov",
+        "transcript_path": str(transcript),
+        "cwd": str(tmp_path),
+        "prompt_id": prompt,
+        "tool_name": "Edit",
+        "tool_input": {"file_path": path, "old_string": "a", "new_string": "b"},
+        **extra,
+    }
+    return run_hook(
+        "overseer-reminder.sh", stdin=json.dumps(payload), env=base_env(**(env or {}))
+    )
 
 
-def test_compaction_handoff_counts_per_session_and_only_compactions():
-    for _ in range(3):
-        assert _compacted(source="startup").stdout.strip() == ""
-        assert _compacted(source="resume").stdout.strip() == ""
-    assert _compacted(session="a").stdout.strip() == ""
-    assert _compacted(session="b").stdout.strip() == ""
-    assert _compacted(session="a", DEV_HOOKS_COMPACTION_HANDOFF="false").stdout == ""
-    # A claude -p run has no one to hand off to.
-    assert _compacted(session="a", CLAUDE_CODE_ENTRYPOINT="sdk-cli").stdout == ""
+def _reminded(r):
+    assert r.returncode == 0, r.stderr
+    if not r.stdout.strip():
+        return False
+    out = json.loads(r.stdout)["hookSpecificOutput"]
+    assert out["hookEventName"] == "PreToolUse"
+    assert "permissionDecision" not in out  # a reminder, never a block
+    return "You are an overseer" in out["additionalContext"]
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "Agent",
+        "Task",
+        "Workflow",
+        "mcp__ccd_session__start_session",
+        "mcp__ccd_session__hand_off_to_session",
+    ],
+)
+def test_overseer_reminder_fires_when_an_overseer_edits_source(tmp_path, call):
+    assert _reminded(_overseer_edit(tmp_path, "/repo/src/app.ts", calls=[call]))
+
+
+def test_overseer_reminder_once_per_user_turn(tmp_path):
+    assert _reminded(_overseer_edit(tmp_path, "/repo/src/a.ts"))
+    assert not _reminded(_overseer_edit(tmp_path, "/repo/src/b.ts"))
+    # The next prompt re-arms it.
+    assert _reminded(_overseer_edit(tmp_path, "/repo/src/b.ts", prompt="p2"))
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/repo/.claude/briefs/brief-x.md",
+        "/repo/.claude/current_plan.md",
+        "/Users/m/.claude/projects/-repo/memory/fact.md",
+        "/private/tmp/claude-501/s/123/scratchpad/notes.md",
+    ],
+)
+def test_overseer_reminder_skips_exempt_paths(tmp_path, path):
+    assert not _reminded(_overseer_edit(tmp_path, path))
+
+
+def test_overseer_reminder_quiet_for_a_worker_and_a_subagent(tmp_path):
+    # A session that started nothing; one whose only delegation is inside a subagent.
+    assert not _reminded(_overseer_edit(tmp_path / "w", "/repo/src/a.ts", calls=()))
+    assert not _reminded(
+        _overseer_edit(tmp_path / "s", "/repo/src/a.ts", sidechain=True)
+    )
+    # The hook firing inside a subagent, even one that called Agent itself.
+    sub = _overseer_edit(
+        tmp_path / "a", "/repo/src/a.ts", agent_id="a1", agent_type="x"
+    )
+    assert not _reminded(sub)
+    off = {"DEV_HOOKS_OVERSEER_REMINDER": "false"}
+    assert not _reminded(_overseer_edit(tmp_path / "o", "/repo/src/a.ts", env=off))
 
 
 # ── prompt-log.sh ───────────────────────────────────────────────────────────────────
