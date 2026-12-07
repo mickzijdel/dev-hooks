@@ -181,7 +181,11 @@ arrive as `sdk`), and the watch asks
 since the push, and marks the PR silent (`-1`) so its later failures wake the session at once
 until an event names it again. The fallback is a `$.clock.after` timer like the polls, so a
 reload inside the 10 minutes leaves only the note. Not verified live: that the desktop app's
-events raise `prompt.submit` with those origins.
+events raise `prompt.submit` with those origins. The same hook answers `{ drop }` for an
+Auto-fix event that reports only new comments, each a bot's status or acknowledgement with no
+finding (`botNoiseEvent`: Mergify unless it merged or dequeued, CodeRabbit unless a finding
+marker, Vercel), after `recordAutoFix` has run, so the watch still sees Auto-fix is on; any
+other paragraph of the app's own (a failing check, a conflict, "N more will follow") passes.
 `session.start` sets
 `DEV_HOOKS_CI_WATCH_SESSION`, which `ci-watch-reminder.sh` matches against its session id to stand
 down — a separate marker from `DEV_HOOKS_MOD_SESSION`, which a failed Stop orchestration clears.
@@ -371,11 +375,15 @@ session-status pane, which reads the same end report for one session. Rules lear
   hooks; under `$XDG_STATE_HOME/dev-hooks`, never `$TMPDIR`, because a resumed session outlives
   the reboot that empties it; conftest gives each test its own `XDG_STATE_HOME`), the re-arm trio
   `reminder_rearm_baseline`/`reminder_rearm_seed`/`reminder_rearm <name> <count> <threshold>`
-  ($REPLY `first`/`growth`/`silent`, growth in `REMINDER_REARM_DELTA`), and
+  ($REPLY `first`/`growth`/`silent`, growth in `REMINDER_REARM_DELTA`), for a hook that reads
+  the last message `reminder_last_message_check <hook_helpers function> [args…]` (its lines
+  in `$REPLY`) and `reminder_once_per_stop <name>` + `reminder_mark_stop` (one block per natural
+  stop, the forced replies checked too but never re-blocked; with `--when-active`), and
   `reminder_emit_stop <msg>` (`{"decision":"block","reason":…}` + exit 0 — Claude keeps working
   and acts on the reason in the same turn). It appends `REMINDER_END_REPORT_FOOTER`: the reply
   to a Stop hook becomes the last message the person reads, so the footer asks for the end
-  report again, with the hook's own work as lines in it, or for one line when that work changed
+  report again (Your move and Changed only, no Status, Done when, Assumed or Not checked labels,
+  per Mick's readable-output trial), with the hook's own work as lines in it, or for one line when that work changed
   nothing in it (Mick, 2026-10-29: identical reports after every block read as the same message
   over and over; end-report-reminder passes a one-line reply after this turn's report,
   `hook_helpers.turn_reported`). Left off under orchestration (the mod

@@ -5858,6 +5858,18 @@ SECRET_ASK_COMMANDS = [
     "bws run -- 'sh -c env'",
     "bws run -- 'echo $API_TOKEN'",
     "cat /proc/self/env*",
+    # withsecret: only the bare `<ref> <ENV> -- <cmd>` form, and a child that keeps the value
+    "withsecret op://Private/Neon/url",
+    "withsecret op://Private/Neon/url DBURL",
+    "withsecret --print op://Private/Neon/url DBURL -- node a.js",
+    "withsecret op://Private/Neon/url DBURL node a.js",
+    "withsecret op://Private/Neon/url DBURL -- echo $DBURL",
+    "withsecret op://Private/Neon/url DBURL -- printenv DBURL",
+    "withsecret op://Private/Neon/url DBURL -- env",
+    "withsecret op://Private/Neon/url DBURL -- sh -c 'echo ${DBURL}'",
+    # each child knows its own variable, and a nested one its runner's too
+    "withsecret op://a/b/c A -- echo $A; withsecret op://b/c/d B -- true",
+    "withsecret op://a/b/c A -- withsecret op://b/c/d B -- echo $A",
 ]
 
 
@@ -6056,6 +6068,9 @@ SECRET_SILENT_COMMANDS = [
     "fnox check",
     "fnox doctor",
     "fnox exec -- rails server",
+    # withsecret fills one variable for its child only, and prints nothing itself
+    "withsecret op://Private/Airtable/token AIRTABLE_TOKEN -- node scripts/sync.js",
+    "~/Developer/micks-80k-skills/bin/withsecret 'op://Private/Neon/url' DBURL -- psql -c 'select 1'",
     "fnox x -- npm test",
     "fnox -P prod exec -- ./bin/deploy",
     "fnox set FOO",
@@ -7274,6 +7289,196 @@ def test_stop_reminder_silent_when_already_prompted(
     )
     assert r.returncode == 0
     assert r.stdout.strip() == ""
+
+
+def _stop_commands():
+    config = json.loads((DEV_HOOKS / "hooks" / "hooks.json").read_text())
+    return [
+        h["command"].split("/hooks/scripts/")[1].split('"')[0]
+        for group in config["hooks"]["Stop"]
+        for h in group["hooks"]
+    ]
+
+
+@pytest.mark.parametrize("script", _stop_commands())
+def test_stop_hook_that_finds_nothing_for_this_session_says_nothing(tmp_path, script):
+    # A checkout full of another session's work, a stale multi-session plan, and a session
+    # that only answered a question: every Stop hook stays silent, adding no turn and no text.
+    init_git_repo(tmp_path)
+    (tmp_path / "seed.txt").write_text("x\n")
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "commit", "-qm", "seed"], cwd=tmp_path, check=True)
+    for i in range(30):
+        (tmp_path / f"other_{i}.js").write_text(
+            f"// note {i}\nconsole.log('x{i}')\n" + "export const v = 1\n" * 40
+        )
+    plan = tmp_path / ".claude" / "current_plan.md"
+    plan.parent.mkdir()
+    plan.write_text("# Plan\n")
+    os.utime(plan, (time.time() - 3600, time.time() - 3600))
+    transcript = make_transcript(tmp_path / "t.jsonl", human_turns=1)
+    payload = {
+        "transcript_path": str(transcript),
+        "session_id": "quiet",
+        "cwd": str(tmp_path),
+        "last_assistant_message": "The flag defaults to off.",
+    }
+    r = run_hook(
+        script,
+        cwd=tmp_path,
+        stdin=json.dumps(payload),
+        env=base_env(CLAUDE_CODE_ENTRYPOINT=None, DEV_HOOKS_ORCHESTRATED=None),
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "", r.stdout
+
+
+# ── readability-reminder.sh / handoff-reminder.sh (Stop) ──────────────────────────────
+def _last_message_hook(script, tmp_path, last, *, active=False, **env):
+    payload = {
+        "transcript_path": "",
+        "session_id": "lm",
+        "last_assistant_message": last,
+    }
+    if active:
+        payload["stop_hook_active"] = True
+    overrides = {"CLAUDE_CODE_ENTRYPOINT": None, "DEV_HOOKS_ORCHESTRATED": None}
+    overrides.update(env)
+    return run_hook(script, stdin=json.dumps(payload), env=base_env(**overrides))
+
+
+@pytest.mark.parametrize(
+    ("last", "named"),
+    [
+        ("Merged PR 6466 and moved on.", "PR 6466"),
+        ("Blocked on #5104 until review.", "#5104"),
+        ("Filed CS-4519 for the follow-up.", "CS-4519"),
+        ("Ran migration 0042 locally.", "migration 0042"),
+        ("See [PR 6466](https://github.com/o/r/pull/6466).", "PR 6466"),
+        ("Go with option 2.", '"option 2"'),
+        ("As in point 3, the job stays.", '"point 3"'),
+    ],
+)
+def test_readability_fires_on_an_untitled_ref_or_a_bare_pointer(tmp_path, last, named):
+    r = _last_message_hook("readability-reminder.sh", tmp_path, last)
+    assert stop_blocked(r), last
+    reason = _reason(r)
+    assert reason.startswith("[readability]")
+    assert named in reason
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        "Merged [Fix the login race (#6466)](https://github.com/o/r/pull/6466).",
+        'Merged PR 6466 "Fix the login race" this morning.',
+        "Merged PR 6466: Fix the login race.",
+        "Merged the login race fix (#6466) this morning.",
+        "Run `gh pr view 6466` to see it.",
+        "```\ngit show #1234\n```\nDone.",
+        "See https://github.com/o/r/pull/6466#issuecomment-1 for it.",
+        "1. Merge now\n2. Wait for CI\n\nI recommend option 2.",
+        "I recommend option 2 (wait for CI).",
+        "Merged [PR #6466 Fix the login race](https://github.com/o/r/pull/6466).",
+        "[PR #6466](https://github.com/o/r/pull/6466): Fix the login race",
+        "| #6466 | Fix the login race |",
+        "The header uses #333 on white.",
+        "At this point 3 tests fail.",
+        "**Option B** — keep the flag.\n\nI pick option B.",
+    ],
+)
+def test_readability_stays_quiet_on_titled_refs_and_named_options(tmp_path, last):
+    assert stop_allowed(_last_message_hook("readability-reminder.sh", tmp_path, last))
+
+
+def test_readability_gives_one_pass_per_message(tmp_path):
+    last = "Merged PR 6466."
+    assert stop_blocked(_last_message_hook("readability-reminder.sh", tmp_path, last))
+    # The reply that block forced is never blocked again, so it can't loop.
+    assert stop_allowed(
+        _last_message_hook("readability-reminder.sh", tmp_path, last, active=True)
+    )
+    assert stop_blocked(_last_message_hook("readability-reminder.sh", tmp_path, last))
+
+
+@pytest.mark.parametrize(
+    ("last", "named"),
+    [
+        (
+            "**Your move:** Run the import.\n```bash\ncd /x && ./import\n```\n**Changed:** x",
+            "a code block",
+        ),
+        ("**Your move:** Ask Brian to approve the task.\n**Changed:** x", "Brian"),
+        ("**Your move:** nothing; Huw has the doc.\n**Changed:** x", "Huw"),
+    ],
+)
+def test_handoff_fires_on_a_command_or_a_colleague_in_your_move(tmp_path, last, named):
+    r = _last_message_hook("handoff-reminder.sh", tmp_path, last)
+    assert stop_blocked(r), last
+    reason = _reason(r)
+    assert reason.startswith("[handoff]") and named in reason
+    assert "what only Mick or that person can supply" in reason
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        "**Your move:** nothing.\n**Changed:** Brian's task is closed.\n```\nok\n```",
+        "**Your move:** Approve the merge into main?\n**Changed:** the parser.",
+        "**Changed:** the parser.\nRun `make test` later.",
+        "**Your move:** Sampling looks fine.\n**Changed:** x",
+    ],
+)
+def test_handoff_stays_quiet_outside_your_move_and_on_partial_names(tmp_path, last):
+    assert stop_allowed(_last_message_hook("handoff-reminder.sh", tmp_path, last))
+
+
+def test_handoff_names_are_configurable_and_it_gives_one_pass(tmp_path):
+    last = "**Your move:** Ask Priya to rotate the key.\n**Changed:** x"
+    assert stop_allowed(_last_message_hook("handoff-reminder.sh", tmp_path, last))
+    r = _last_message_hook(
+        "handoff-reminder.sh", tmp_path, last, DEV_HOOKS_HANDOFF_NAMES="Priya,Ola"
+    )
+    assert stop_blocked(r)
+    assert stop_allowed(
+        _last_message_hook(
+            "handoff-reminder.sh",
+            tmp_path,
+            last,
+            active=True,
+            DEV_HOOKS_HANDOFF_NAMES="Priya,Ola",
+        )
+    )
+
+
+# ── compaction-handoff.sh (SessionStart, matcher compact) ─────────────────────────────
+def _compacted(session="cmp", source="compact", **env):
+    stdin = json.dumps({"session_id": session, "source": source, "cwd": "/tmp"})
+    overrides = {"CLAUDE_CODE_ENTRYPOINT": None}
+    overrides.update(env)
+    return run_hook("compaction-handoff.sh", stdin=stdin, env=base_env(**overrides))
+
+
+def test_compaction_handoff_speaks_from_the_second_compaction():
+    first = _compacted()
+    assert first.returncode == 0 and first.stdout.strip() == ""
+    for n in (2, 3):
+        r = _compacted()
+        context = json.loads(r.stdout)["hookSpecificOutput"]
+        assert context["hookEventName"] == "SessionStart"
+        assert f"compacted {n} times" in context["additionalContext"]
+        assert "hand_off_to_session" in context["additionalContext"]
+
+
+def test_compaction_handoff_counts_per_session_and_only_compactions():
+    for _ in range(3):
+        assert _compacted(source="startup").stdout.strip() == ""
+        assert _compacted(source="resume").stdout.strip() == ""
+    assert _compacted(session="a").stdout.strip() == ""
+    assert _compacted(session="b").stdout.strip() == ""
+    assert _compacted(session="a", DEV_HOOKS_COMPACTION_HANDOFF="false").stdout == ""
+    # A claude -p run has no one to hand off to.
+    assert _compacted(session="a", CLAUDE_CODE_ENTRYPOINT="sdk-cli").stdout == ""
 
 
 # ── prompt-log.sh ───────────────────────────────────────────────────────────────────

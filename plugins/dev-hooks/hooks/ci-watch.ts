@@ -149,6 +149,55 @@ export const autoFixEvent = (text: string, origin: string): string | null => {
   return m[1] && m[2] ? autoFixKey(m[1], Number(m[2])) : AUTO_FIX_ON
 }
 
+// An Auto-fix event that reports only new comments, every one of them a bot's status or
+// acknowledgement with no finding: Mergify's queue payload or protections table (unless it
+// reports a merge or a dequeue), a CodeRabbit summary, skip notice or reply that withdraws a
+// finding, a Vercel deploy table. Returns the PR's key for such an event, else null, so a
+// failing check, a merge conflict, a person's comment or a real review finding still wakes
+// the session. Only entry lines the app writes are read as structure; quoted bodies are
+// matched, never followed.
+const NEW_COMMENTS_ONLY = /^[\w.-]+\/[\w.-]+ PR #\d+ has \d+ new review comments? \(quoted below\)\./
+const COMMENT_ENTRY = /^Comment \d+ — /
+const AUTHOR_LINE = /^> ([\w.-]+\[bot\]|[\w.-]+)(?: on [^\n]*)?:$/
+const MERGIFY_ACTS =
+  /"state":\s*"(?:merged|dequeued|failed|error|cancel\w*)"|\bdequeued\b|\bhas been merged\b|\bmerge (?:queue )?fail|removed from the (?:merge )?queue|\bconflict/i
+// Any finding label wakes: a review summary with findings, an inline comment's severity or kind.
+const CODERABBIT_FINDING =
+  /Actionable comments posted:\s*[1-9]|actionable-findings-layout|review-comment-icons|Architecture findings|Potential issue|Refactor suggestion|Nitpick|Verification agent|Outside diff range|\b(?:Critical|Major|Minor|Trivial)\b/i
+
+const botCommentIsNoise = (author: string, body: string): boolean => {
+  if (author === 'mergify[bot]') return !MERGIFY_ACTS.test(body)
+  if (author === 'coderabbitai[bot]') return !CODERABBIT_FINDING.test(body)
+  return author === 'vercel[bot]'
+}
+
+export const botNoiseEvent = (text: string, origin: string): string | null => {
+  const pr = autoFixEvent(text, origin)
+  if (pr === null || pr === AUTO_FIX_ON) return null
+  const paras = text.split('\n\n')
+  const quoted = paras.findIndex(p => p.startsWith('Quoted from GitHub'))
+  const own = paras.slice(1, quoted)
+  if (quoted < 0 || own.length === 0 || !own.every(p => NEW_COMMENTS_ONLY.test(p))) return null
+  const all = paras.slice(quoted).join('\n\n').split('\n')
+  const first = all.findIndex(line => COMMENT_ENTRY.test(line))
+  if (first < 0) return null
+  const lines = all.slice(first)
+  const comments: { author: string; body: string[] }[] = []
+  for (const [i, line] of lines.entries()) {
+    if (COMMENT_ENTRY.test(line)) {
+      const author = AUTHOR_LINE.exec(lines[i + 1] ?? '')?.[1]
+      if (author === undefined) return null
+      comments.push({ author, body: [] })
+    } else if (line.startsWith('>')) {
+      comments.at(-1)?.body.push(line.replace(/^> ?/, ''))
+    } else if (line.trim() && !/^\(End of quoted GitHub text\.\)|^<\/ci-monitor-event>/.test(line)) {
+      return null
+    }
+  }
+  const noise = comments.length > 0 && comments.every(c => botCommentIsNoise(c.author, c.body.slice(1).join('\n')))
+  return noise ? pr : null
+}
+
 // The open PRs whose head is the commit, from `gh api repos/<repo>/commits/<sha>/pulls`.
 // Head only: Auto-fix reports a PR's head checks, so a PR that merely contains the
 // commit (a stacked PR, an older push) gets no Auto-fix event for it.

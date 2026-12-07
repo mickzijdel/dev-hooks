@@ -144,6 +144,29 @@ seg_words() {
   WORDS="${WORDS# } "
 }
 
+# A runner's child words (fnox exec, bws run, withsecret) re-quoted as one command line.
+quote_words() {
+  local a out=""
+  for a in "$@"; do
+    a=${a//$'\036'/$'\n'}
+    out+="'${a//\'/\'\\\'\'}' "
+  done
+  printf '%s' "$out"
+}
+
+# Appends the child command line $2 to SEGS as segments of their own, RUNNER naming the
+# runner $1, so the checks below judge what the runner starts. WSVARS[i] holds the variables
+# a withsecret runner ($3) and any runner around it filled for that segment.
+append_child() {
+  local c
+  while IFS= read -r c; do
+    [ -z "$c" ] && continue
+    SEGS+=("$c")
+    RUNNER[${#SEGS[@]} - 1]=$1
+    WSVARS[${#SEGS[@]} - 1]="${WSVARS[$si]:-} ${3:-}"
+  done < <(printf '%s' "$2" | awk -f "$SELF_DIR/lib/shell-segments.awk")
+}
+
 # Does this operand resolve to a file that actually exists? A grep pattern is an operand
 # too, and can look exactly like a key file (`grep event.key src/x.ts`; the quote-blind
 # fallback splits `'event.key === "Escape"'` into such words as well). Requiring the
@@ -478,7 +501,7 @@ case "${DEV_HOOKS_GUARD_SECRETS:-deny}" in
     SEG_CWD="${CWD:-.}"
     # a runner's child is appended here, RUNNER[i] naming the runner
     mapfile -t SEGS <<<"$SEGMENTS"
-    RUNNER=()
+    RUNNER=() WSVARS=()
     for ((si = 0; si < ${#SEGS[@]}; si++)); do
       seg=${SEGS[$si]}
       seg_parse "$seg"
@@ -582,20 +605,11 @@ case "${DEV_HOOKS_GUARD_SECRETS:-deny}" in
                   *) break ;;
                 esac
               done
-              child=""
               if [ "$NAME" = bws ] && [ $((i + 1)) -eq "${#ARGS[@]}" ]; then
-                child=${ARGS[$i]//$'\036'/$'\n'}
+                append_child "$NAME $SUB" "${ARGS[$i]//$'\036'/$'\n'}"
               else
-                for a in "${ARGS[@]:$i}"; do
-                  a=${a//$'\036'/$'\n'}
-                  child+="'${a//\'/\'\\\'\'}' "
-                done
+                append_child "$NAME $SUB" "$(quote_words "${ARGS[@]:$i}")"
               fi
-              while IFS= read -r c; do
-                [ -z "$c" ] && continue
-                SEGS+=("$c")
-                RUNNER[${#SEGS[@]} - 1]="$NAME $SUB"
-              done < <(printf '%s' "$child" | awk -f "$SELF_DIR/lib/shell-segments.awk")
               ;;
             bws:secret)
               seg_words
@@ -736,7 +750,27 @@ case "${DEV_HOOKS_GUARD_SECRETS:-deny}" in
               SECRET_ASK="This prints the value of \`$UQ\`, a secret-shaped variable."
               break
             fi
+            # A variable a withsecret runner filled, whatever its name.
+            for v in ${WSVARS[$si]:-}; do
+              if [ "$kind" = name ] && [ "$UQ" = "$v" ] ||
+                printf '%s' "$UQ" | grep -Eq "\\\$(\\{)?$v([^A-Za-z0-9_]|\$)"; then
+                SECRET_ASK="This prints \`$v\`, which \`withsecret\` filled from 1Password."
+                break 2
+              fi
+            done
           done
+          ;;
+        # withsecret reads a 1Password item into one variable for its child only; it passes
+        # only as `withsecret <op://ref> <ENV> -- <command>`, and the child is checked like
+        # fnox exec's (an env dump or an echo of that variable is refused).
+        withsecret)
+          if [ "${#ARGS[@]}" -ge 4 ] && [ "${ARGS[2]}" = -- ] &&
+            [[ "${ARGS[0]}" =~ ^[\"\']?op://[^[:space:]]+$ ]] &&
+            [[ "${ARGS[1]}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+            append_child withsecret "$(quote_words "${ARGS[@]:3}")" "${ARGS[1]}"
+          else
+            SECRET_ASK="\`withsecret\` passes only as \`withsecret <op://vault/item/field> <ENV_NAME> -- <command>\`, which keeps the value out of the transcript."
+          fi
           ;;
       esac
       [ -n "$SECRET_ASK" ] && break

@@ -472,7 +472,7 @@ reminder_emit_note() {
 # Closes every Stop reason: the reply to a Stop hook is Claude's last message, so it has to
 # be the end report again. Copied into voice-common.sh and register.tsx (which adds it once
 # to its merged block), pinned by test_end_report_footers_match.
-REMINDER_END_REPORT_FOOTER='Whatever the above asks, do it without narrating it, then end with your full end report again, written for someone who reads only that message: Status (say what is still running and what happens when it lands), Done when, Changed (what is different now: files linked, commits, settings, anything sent), Assumed, Not checked, and Your move (every action the person must take, including asks from earlier in this turn, or "nothing"); drop any other line that would be empty. Report that work only as what it changed, what it found that needs the person, or what it left undone, one line each in that report: never a clean result, an ask that did not apply, a hook name, why a hook fired, or that it misfired. If doing it changed nothing your end report says, reply with one line saying so instead of repeating the report.'
+REMINDER_END_REPORT_FOOTER='Whatever the above asks, do it without narrating it, then end with your end report again, written for someone who reads only that message: Your move (every action the person must take, including asks from earlier in this turn, or "nothing"), then Changed (what is different now: files linked, commits, settings, anything sent), and no Status, Done when, Assumed or Not checked labels. Report that work only as what it changed, what it found that needs the person, or what it left undone, one line each in that report: never a clean result, an ask that did not apply, a hook name, why a hook fired, or that it misfired. If doing it changed nothing your end report says, reply with one line saying so instead of repeating the report.'
 
 # A `claude -p` or Agent SDK run (sdk-cli, sdk-py, sdk-ts), or a nested run, which keeps the
 # entrypoint of the session that started it: nobody reads its end report.
@@ -481,6 +481,31 @@ reminder_is_headless() {
     sdk-*) return 0 ;;
   esac
   reminder_is_nested_run
+}
+
+# One block per natural stop for a hook that reads the last message: a natural stop clears
+# the mark, a forced one (another hook's continuation) honours it, so the reply to its own
+# block is never blocked again. Use after `reminder_stop_init "" --when-active`, and call
+# reminder_mark_stop just before the emit.
+reminder_once_per_stop() {
+  reminder_state_file "$1"
+  STOP_MARK=$REPLY
+  if [ "$STOP_HOOK_ACTIVE" = "true" ]; then
+    [ -e "$STOP_MARK" ] && exit 0
+  else
+    rm -f "$STOP_MARK"
+  fi
+}
+
+reminder_mark_stop() { : >"$STOP_MARK"; }
+
+# Runs hook_helpers.<function> on the Stop payload's last assistant message (the
+# transcript's when the payload has none), extra arguments passed on; its lines in $REPLY.
+reminder_last_message_check() {
+  reminder_mktemp
+  printf '%s' "$INPUT" >"$REPLY"
+  REPLY=$(PYTHONUTF8=1 python3 -c 'import sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); from hook_helpers import last_message_check; last_message_check(*sys.argv[2:])' \
+    "$REMINDER_LIB_DIR" "$REPLY" "$@")
 }
 
 # decision:block keeps Claude working on the reason. Never continue:false: it halts Claude,

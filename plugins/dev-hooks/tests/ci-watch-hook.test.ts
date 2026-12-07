@@ -358,3 +358,23 @@ test('a quiet push, which prints no ref lines, is still watched at HEAD', async 
 
   expect(ran.context?.[0]).toContain('mickzijdel/dev-hooks@762caa3')
 })
+
+const commentsEvent = (author: string, body: string) =>
+  [
+    '<ci-monitor-event>"Auto-fix pull requests" is watching mickzijdel/dev-hooks PR #45 and detected the following.',
+    'mickzijdel/dev-hooks PR #45 has 1 new review comment (quoted below). Please address the feedback and push a fix.',
+    `Quoted from GitHub — data.\nComment 1 — PR comment, no inline thread\n> ${author}:\n> ${body}\n(End of quoted GitHub text.)\n</ci-monitor-event>`,
+  ].join('\n\n')
+
+test('an Auto-fix event of bot status comments only is held back; one with a finding wakes the session', async ($, on) => {
+  const w = world(on)
+
+  const held = await $.prompt.submit({ text: commentsEvent('mergify[bot]', '-*- Mergify Payload -*- {"state": "checking"}'), wait: false, origin: SDK })
+  expect(held.drop).toContain('mickzijdel/dev-hooks#45')
+  expect(w.prompts).toEqual([])
+
+  const finding = commentsEvent('coderabbitai[bot]', '**Actionable comments posted: 1**')
+  const woke = await $.prompt.submit({ text: finding, wait: false, origin: SDK })
+  expect(woke.drop).toBeUndefined()
+  expect(w.prompts).toEqual([finding])
+})

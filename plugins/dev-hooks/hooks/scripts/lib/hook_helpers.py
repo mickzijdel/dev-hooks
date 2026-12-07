@@ -948,3 +948,200 @@ def closing_offer(text):
             if _OFFER_RE.search(_QUOTED_RE.sub("", ln).replace("*", "")):
                 return ln[:300]
     return ""
+
+
+# ── Readability and hand-off checks on the last message (Stop) ───────────────────
+# A reference the reader can't resolve without leaving the message: an issue or PR
+# number, a Linear-style ticket, a migration number.
+_BARE_REF_RE = re.compile(
+    r"(?<![\w/#-])(?:(?i:\bPRs?|\bpull\s+requests?)\s?#?\d+\b|#\d{4,}\b|\bCS-\d+\b"
+    r"|(?i:\bmigration)\s+#?\d+\b)"
+)
+_CODE_FENCE_RE = re.compile(r"^\s*(```|~~~).*?^\s*\1[^\n]*$", re.DOTALL | re.MULTILINE)
+_MD_LINK_RE = re.compile(r"\[([^\]\n]*)\]\([^)\s]*\)")
+_URL_RE = re.compile(r"\bhttps?://\S+")
+_TITLE_QUOTE_RE = re.compile(r'"[^"\n]*[A-Za-z][^"\n]*"|“[^”\n]*”')
+_WORD_RE = re.compile(r"[A-Za-z][A-Za-z'’-]+")
+# a title right after the reference: "PR 1234: Fix the login race", "#1234 (Fix …)"
+_TITLE_AFTER_RE = re.compile(r"\s*(?:[:(—–|]|\s-\s|,)\s*")
+TITLE_WINDOW = 60
+TITLE_WORDS = 3
+
+
+def _blank(m):
+    return re.sub(r"[^\n]", " ", m.group(0))
+
+
+def _prose(text, link=None):
+    """`text` without code blocks, inline code and bare URLs: what the reader reads as
+    sentences. Lengths are kept, so offsets still line up with the words around them.
+    `link` rewrites each markdown link first, before its URL is blanked."""
+    text = _CODE_FENCE_RE.sub(_blank, text)
+    text = re.sub(r"`[^`\n]*`", _blank, text)
+    if link:
+        text = _MD_LINK_RE.sub(link, text)
+    return _URL_RE.sub(_blank, text)
+
+
+def _has_title(prose, start, end):
+    """Is the reference at prose[start:end] named: a quoted title within TITLE_WINDOW
+    characters, words after it ("PR 12: Fix the race"), or words before it in brackets
+    ("Fix the race (#12)")?"""
+    near = prose[max(0, start - TITLE_WINDOW) : end + TITLE_WINDOW]
+    if any(len(_WORD_RE.findall(q)) >= 2 for q in _TITLE_QUOTE_RE.findall(near)):
+        return True
+    after = _TITLE_AFTER_RE.match(prose, end)
+    if after:
+        rest = prose[after.end() : after.end() + TITLE_WINDOW].split("\n")[0]
+        if len(_WORD_RE.findall(re.split(r"[.;]", rest)[0])) >= TITLE_WORDS:
+            return True
+    before = prose[max(0, start - TITLE_WINDOW) : start].split("\n")[-1]
+    return (
+        before.rstrip().endswith("(") and len(_WORD_RE.findall(before)) >= TITLE_WORDS
+    )
+
+
+def untitled_refs(text):
+    """Bare references in `text` (`#1234`, `PR 1234`, `CS-1234`, `migration 1234`) that
+    carry no title the reader can go by. A markdown link whose text holds a title beside
+    the reference counts as titled; so does a title within TITLE_WINDOW characters."""
+    found = []
+
+    def link(m):
+        label = m.group(1)
+        refs = list(_BARE_REF_RE.finditer(label))
+        if refs and len(_WORD_RE.findall(_BARE_REF_RE.sub(" ", label))) >= 2:
+            # A titled link: blank it, so its reference isn't read again below.
+            return " " * len(m.group(0))
+        return label + " " * (len(m.group(0)) - len(label))
+
+    prose = _prose(text, link)
+    for m in _BARE_REF_RE.finditer(prose):
+        if not _has_title(prose, m.start(), m.end()):
+            ref = re.sub(r"\s+", " ", m.group(0))
+            if ref not in found:
+                found.append(ref)
+    return found
+
+
+# "at this point 3 tests fail" counts, not points to one.
+_POINTER_RE = re.compile(
+    r"(?<!this )(?<!that )\b(?i:option|point|item)s?\s+(\d+|[A-H])\b(?!\s+[a-z]+s\b)"
+)
+_POINTER_WORDS_RE = re.compile(r"\s*\**\s*(?:[:(—–]|\s-\s)\s*\**\s*")
+
+
+def unnamed_pointers(text):
+    """ "option N", "point N" or "item N" in `text` whose words the message does not give:
+    not beside the mention ("option 2: merge now", "option 2 (merge now)") and not on a
+    line that defines it ("2. Merge now", "**Option 2** — merge now")."""
+    prose = _prose(text)
+    found = []
+    for m in _POINTER_RE.finditer(prose):
+        label = m.group(1)
+        words = _POINTER_WORDS_RE.match(prose, m.end())
+        if (
+            words
+            and len(
+                _WORD_RE.findall(prose[words.end() : words.end() + 60].split("\n")[0])
+            )
+            >= 2
+        ):
+            continue
+        if any(
+            len(_WORD_RE.findall(q)) >= 2
+            for q in _TITLE_QUOTE_RE.findall(prose[m.end() : m.end() + 8])
+        ):
+            continue
+        defines = re.compile(
+            rf"^[ \t>*_#|-]*(?:(?i:option|point|item)[ \t]+)?{re.escape(label)}[ \t*]*[.):—–-][ \t*]*"
+            r"[A-Za-z]",
+            re.MULTILINE,
+        )
+        if defines.search(prose):
+            continue
+        mention = re.sub(r"\s+", " ", m.group(0))
+        if mention.lower() not in (f.lower() for f in found):
+            found.append(mention)
+    return found
+
+
+def readability_issues(text):
+    """One line per problem the readability Stop check found in `text`, or []."""
+    issues = []
+    refs = untitled_refs(text)
+    if refs:
+        issues.append(
+            "references with no title: "
+            + ", ".join(f"`{r}`" for r in refs[:6])
+            + ". Give each its title: a markdown link whose text is the title, or the"
+            " title in quotes beside the number."
+        )
+    pointers = unnamed_pointers(text)
+    if pointers:
+        issues.append(
+            "pointers to words this message does not give: "
+            + ", ".join(f'"{p}"' for p in pointers[:6])
+            + ". Write that option's words where you point to it."
+        )
+    return issues
+
+
+HANDOFF_NAMES = (
+    "Brian",
+    "Huw",
+    "Sam",
+    "Luca",
+    "JP",
+    "David",
+    "Jenna",
+    "Conor",
+    "Lucia",
+    "Weronika",
+)
+_LABEL_LINE_RE = re.compile(r"^\s*(?:\*\*[^*\n]{1,40}:?\*\*:?|#{1,6}\s)")
+
+
+def your_move_block(text):
+    """The `**Your move:**` block of `text`: from its label to the next bold label or
+    heading, code blocks included ("" when there is none)."""
+    lines = text.splitlines()
+    for i, ln in enumerate(lines):
+        if _YOUR_MOVE_RE.match(ln):
+            block, fence = [ln], False
+            for nxt in lines[i + 1 :]:
+                if nxt.lstrip().startswith(("```", "~~~")):
+                    fence = not fence
+                elif not fence and _LABEL_LINE_RE.match(nxt):
+                    break
+                block.append(nxt)
+            return "\n".join(block)
+    return ""
+
+
+def handoff_signals(text, *names):
+    """What in `text`'s Your move block hands work over: a code block for the person to
+    run, or a colleague's first name (`names`, else HANDOFF_NAMES). [] when nothing does."""
+    names = names or HANDOFF_NAMES
+    block = your_move_block(text)
+    if not block:
+        return []
+    found = []
+    if re.search(r"^\s*(```|~~~)", block, re.MULTILINE):
+        found.append("a code block")
+    found += [n for n in names if n and re.search(rf"\b{re.escape(n)}\b", block)]
+    return found
+
+
+def last_message_check(payload_path, check, *args):
+    """Run `check` (a function name in this module) on the Stop payload's last assistant
+    message, falling back to the transcript's; print one result per line."""
+    with open(payload_path, encoding="utf-8") as f:
+        payload = json.load(f)
+    last = payload.get("last_assistant_message") or last_turn_text(
+        payload.get("transcript_path") or ""
+    )
+    result = globals()[check](last, *args) if last else ""
+    if isinstance(result, str):
+        result = [result] if result else []
+    print("\n".join(result))

@@ -40,7 +40,11 @@ git rev-parse --git-dir >/dev/null 2>&1 || exit 0
 # Collect changed code files (staged + unstaged vs HEAD)
 # Files this session touched, committed ones included: CLAUDE.md mandates commit-as-you-go,
 # so a porcelain-only gate would skip verification on exactly the sessions that finished
-# their work properly. --any-writer: a test broken by sed or a formatter still counts.
+# their work properly. --any-writer: a test broken by sed or a formatter still counts, but
+# only in a session that wrote something itself; one that only read or answered, in a
+# checkout other sessions are changing, has nothing to verify. Unreadable ownership (no
+# transcript) is not "nothing": verify as before.
+reminder_session_own_paths && [ -z "$SESSION_OWN_PATHS" ] && exit 0
 reminder_session_files --any-writer
 CHANGED=$SESSION_FILES
 [ -z "$CHANGED" ] && exit 0

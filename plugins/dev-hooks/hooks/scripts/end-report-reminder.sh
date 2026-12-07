@@ -18,14 +18,7 @@ reminder_opt_out DEV_HOOKS_END_REPORT
 reminder_is_headless && exit 0
 reminder_stop_init "" --when-active
 
-# A natural stop clears the mark; a forced one honours it.
-reminder_state_file end-report
-MARK=$REPLY
-if [ "$STOP_HOOK_ACTIVE" = "true" ]; then
-  [ -e "$MARK" ] && exit 0
-else
-  rm -f "$MARK"
-fi
+reminder_once_per_stop end-report
 
 reminder_mktemp
 printf '%s' "$INPUT" >"$REPLY"
@@ -50,5 +43,5 @@ PYEOF
 )
 [ -z "$MISSING" ] && exit 0
 
-: >"$MARK"
+reminder_mark_stop
 reminder_emit_stop "[end-report] This turn did work, and your last message has no $MISSING line. That message is what the person reads when they come back to this session, so it has to stand alone."

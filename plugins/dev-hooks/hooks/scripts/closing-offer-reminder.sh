@@ -17,33 +17,11 @@ source "$SELF_DIR/lib/reminder-common.sh"
 reminder_opt_out DEV_HOOKS_CLOSING_OFFER
 reminder_stop_init "" --when-active
 
-# A natural stop clears the mark; a forced one honours it.
-reminder_state_file closing-offer
-MARK=$REPLY
-if [ "$STOP_HOOK_ACTIVE" = "true" ]; then
-  [ -e "$MARK" ] && exit 0
-else
-  rm -f "$MARK"
-fi
-
-reminder_mktemp
-printf '%s' "$INPUT" >"$REPLY"
-OFFER=$(
-  PYTHONUTF8=1 python3 - "$SELF_DIR/lib" "$REPLY" <<'PYEOF'
-import json, sys
-sys.dont_write_bytecode = True
-sys.path.insert(0, sys.argv[1])
-from hook_helpers import closing_offer, last_turn_text
-with open(sys.argv[2], encoding="utf-8") as f:
-    payload = json.load(f)
-last = payload.get("last_assistant_message") or last_turn_text(
-    payload.get("transcript_path") or ""
-)
-print(closing_offer(last))
-PYEOF
-)
+reminder_once_per_stop closing-offer
+reminder_last_message_check closing_offer
+OFFER=$REPLY
 [ -z "$OFFER" ] && exit 0
 
-: >"$MARK"
+reminder_mark_stop
 # jq --arg carries $OFFER, so its quotes and backslashes are data.
 reminder_emit_stop "[closing-offer] Your last message ends on an offer instead of finished work: \"$OFFER\". If the offered work can be undone and your tools can do it, do it now and report it as done. If it can't, say which rule stops you: a one-way action, a write to production, a message to a person, spending money, or a step that needs the person's sign-in or decision."

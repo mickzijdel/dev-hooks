@@ -24,6 +24,15 @@
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/plugin-scope-reminder.sh\" session"
           }
         ]
+      },
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/compaction-handoff.sh\""
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -269,6 +278,16 @@
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/closing-offer-reminder.sh\"",
             "statusMessage": "Checking the last message ends on finished work..."
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/readability-reminder.sh\"",
+            "statusMessage": "Checking the last message names what it points to..."
+          },
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hooks/scripts/handoff-reminder.sh\"",
+            "statusMessage": "Checking the steps handed over need the person..."
           },
           {
             "type": "command",
