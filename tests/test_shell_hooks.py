@@ -5525,9 +5525,13 @@ def _guard(command, *, cwd=None, **env_overrides):
     env_overrides.setdefault("DEV_HOOKS_GUARD_DENY", None)
     env_overrides.setdefault("DEV_HOOKS_GUARD_SECRETS", None)
     env_overrides.setdefault("DEV_HOOKS_GUARD_MASKED", None)
+    env_overrides.setdefault("DEV_HOOKS_GUARD_SHARED", None)
+    transcript = env_overrides.pop("transcript", None)
     payload = {"tool_input": {"command": command}, "session_id": "g1"}
     if cwd is not None:
         payload["cwd"] = str(cwd)
+    if transcript is not None:
+        payload["transcript_path"] = str(transcript)
     return run_hook(
         "dangerous-command-guard.sh",
         stdin=json.dumps(payload),
@@ -6215,6 +6219,92 @@ def test_guard_silent_when_no_pipe_hides_a_check(command):
 
 def test_guard_masked_check_can_be_switched_off():
     assert _guard(MASKED_COMMITS[0], DEV_HOOKS_GUARD_MASKED="off").stdout == ""
+
+
+# ── dangerous-command-guard.sh: a whole-tree git command in a shared checkout ─────────
+# Several sessions share one checkout; `git add -A` takes the others' work along.
+@pytest.fixture
+def shared_checkout(tmp_path):
+    """A repo where this session wrote mine.py and someone else changed theirs.py and
+    added sub/new.py. Returns (repo, transcript)."""
+    repo = tmp_path / "repo"
+    (repo / "sub").mkdir(parents=True)
+    run = init_git_repo(repo)
+    for name in ("mine.py", "theirs.py", "sub/x.py"):
+        (repo / name).write_text("v1\n")
+    run("add", ".")
+    run("commit", "-qm", "init")
+    for name in ("mine.py", "theirs.py", "sub/new.py"):
+        (repo / name).write_text("v2\n")
+    transcript = tmp_path / "t.jsonl"
+    write = {"type": "tool_use", "name": "Write"}
+    write["input"] = {"file_path": str(repo / "mine.py")}
+    lines = [
+        {"timestamp": "2000-01-01T00:00:00.000Z"},
+        {"message": {"content": [write]}},
+    ]
+    transcript.write_text("".join(json.dumps(x) + "\n" for x in lines))
+    return repo, transcript
+
+
+@pytest.mark.parametrize(
+    "command, named",
+    [
+        ("git add -A", "sub/new.py"),
+        ("git add .", "theirs.py"),
+        ("git add sub", "sub/new.py"),
+        ("git add -u && git commit -m x", "theirs.py"),
+        ("git commit -am x", "theirs.py"),
+        ("git commit --all -m x", "theirs.py"),
+        ("git stash", "theirs.py"),
+    ],
+)
+def test_guard_denies_a_sweep_of_other_sessions_work(shared_checkout, command, named):
+    repo, transcript = shared_checkout
+    r = _guard(command, cwd=repo, transcript=transcript)
+    assert _decision(r) == "deny"
+    assert f"`{named}`" in _guard_reason(r)
+    assert "`mine.py`" not in _guard_reason(r)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git add mine.py && git commit -m 'add all'",
+        "git commit -m x mine.py",
+        "git commit --amend --no-edit",
+        "git stash push -- mine.py",
+        "git stash pop",
+    ],
+)
+def test_guard_silent_when_only_own_files_are_named(shared_checkout, command):
+    repo, transcript = shared_checkout
+    assert _guard(command, cwd=repo, transcript=transcript).stdout == ""
+
+
+def test_guard_sweep_silent_when_every_change_is_own(shared_checkout):
+    repo, transcript = shared_checkout
+    (repo / "theirs.py").write_text("v1\n")
+    (repo / "sub" / "new.py").unlink()
+    assert _guard("git add -A", cwd=repo, transcript=transcript).stdout == ""
+
+
+def test_guard_sweep_silent_without_a_transcript(shared_checkout):
+    repo, _ = shared_checkout
+    assert _guard("git add -A", cwd=repo).stdout == ""
+
+
+def test_guard_sweep_can_ask_or_be_switched_off(shared_checkout):
+    repo, transcript = shared_checkout
+    off = _guard(
+        "git add -A", cwd=repo, transcript=transcript, DEV_HOOKS_GUARD_SHARED="off"
+    )
+    assert off.stdout == ""
+    ask = _guard(
+        "git add -A", cwd=repo, transcript=transcript, DEV_HOOKS_GUARD_SHARED="ask"
+    )
+    assert _decision(ask) == "ask"
+    assert _guard_reason(ask).startswith(GUARD_PREFIX)
 
 
 # ── dangerous-command-guard.sh: quote-aware segments ─────────────────────────────────

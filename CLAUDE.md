@@ -352,7 +352,8 @@ session-status pane, which reads the same end report for one session. Rules lear
   or patch it wrote outside the repo names; ownership is per file — and count nothing when neither
   exists: several sessions share one checkout, and git and mtimes can't tell their work apart
   (`tests/test_session_scope.py`). A Stop hook that reads git itself filters on the same list
-  (debug-leftover, missing-test); only verify-work takes `reminder_session_files --any-writer`,
+  (debug-leftover, missing-test), and so does dangerous-command-guard's shared-checkout check
+  before a whole-tree `git add`/`commit -a`/`stash`; only verify-work takes `reminder_session_files --any-writer`,
   since it runs the tests and must also see what sed or a formatter changed,
   `reminder_code_globs`/`reminder_is_code_file`/`reminder_has_code_file` (the one
   code-extension list — a hand-rolled copy drifts),
