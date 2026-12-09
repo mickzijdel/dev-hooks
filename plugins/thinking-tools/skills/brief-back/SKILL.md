@@ -131,7 +131,8 @@ Your move: <every action the person must take, or "nothing">
 
 The person often reads only this message, coming back to a session they left running, so it
 stands alone: Changed covers the whole turn, and Your move repeats any ask made in an earlier
-message. Write "Done" only if you would put your name to the result as it stands. Changed is
+message. Put asks that block the work first, in full; one that blocks nothing gets a single
+line (what, and the default you'll take) until it blocks or the task closes. Write "Done" only if you would put your name to the result as it stands. Changed is
 the outcome, not a recap of the steps. Always include Your move, even as "nothing"; drop any
 other line that would be empty.
 
