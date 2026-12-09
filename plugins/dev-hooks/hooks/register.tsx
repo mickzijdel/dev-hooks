@@ -43,6 +43,8 @@ import {
   parseRuns,
   pushDir,
   pushRepositories,
+  REPORTED_KEEP,
+  reportKey,
   RUN_FIELDS,
   watchingNote,
 } from './ci-watch'
@@ -743,6 +745,35 @@ async function wakeIfAutoFixSilent($: EngineInterface, w: Watch & { startedAt: n
   })
 }
 
+// What this session last reported per `repo@sha` (reportKey), in $.state so a reload or a
+// resumed session still knows. A later push can watch the same commit again (a re-push, a
+// push of the same commit to another branch); its report is skipped unless it changed.
+// Recorded only once the report was delivered; writes go one at a time, since watches of
+// different commits can end together. Unreadable state reports rather than lose a verdict.
+const CI_REPORTED = { plugin: 'dev-hooks', key: 'ciReported' } as const
+let ciReportedQueue: Promise<unknown> = Promise.resolve()
+
+async function reportedBefore($: EngineInterface, key: string, report: string): Promise<boolean> {
+  try {
+    return ((await $.state.get(CI_REPORTED)).value ?? {})[key] === report
+  } catch {
+    return false
+  }
+}
+
+function markReported($: EngineInterface, key: string, report: string): Promise<unknown> {
+  ciReportedQueue = ciReportedQueue
+    .then(async () => {
+      const seen = (await $.state.get(CI_REPORTED)).value ?? {}
+      const kept = Object.entries(seen)
+        .filter(([k]) => k !== key)
+        .slice(-(REPORTED_KEEP - 1))
+      await $.state.set(CI_REPORTED, { ...Object.fromEntries(kept), [key]: report })
+    })
+    .catch(err => $.ui.log(`dev-hooks: CI watch could not record its report of ${key}: ${String(err)}`))
+  return ciReportedQueue
+}
+
 async function startCiWatch($: EngineInterface, target: { repo: string; sha: string }) {
   const key = `${target.repo}@${target.sha}`
   if (ciWatches.has(key)) return
@@ -777,6 +808,11 @@ async function pollCi($: EngineInterface, key: string) {
 
     ciWatches.delete(key)
     showCiStatus($)
+    const report = reportKey(verdict, mine, error)
+    if (await reportedBefore($, key, report)) {
+      $.ui.log(`dev-hooks: CI watch for ${key} ended as already reported (${verdict}); not reported again`)
+      return
+    }
     $.ui.toast(ciToast(w.repo, w.sha, verdict, mine), { timeoutMs: verdict === 'success' ? 8_000 : 20_000 })
     const pr = verdict === 'failure' ? await autoFixPrOf($, w.repo, w.sha) : undefined
     const note = ciNote(w.repo, w.sha, verdict, mine, error, pr === undefined ? undefined : { pr })
@@ -787,6 +823,7 @@ async function pollCi($: EngineInterface, key: string) {
     if (pr !== undefined) $.clock.after(AUTO_FIX_GRACE_MS, () => void wakeIfAutoFixSilent($, w, pr, mine))
     if (verdict === 'failure' && pr === undefined) await $.prompt.submit({ text: note })
     else await $.session.append({ message: { type: 'user', content: [{ type: 'text', text: note }] } })
+    await markReported($, key, report)
   } catch (err) {
     ciWatches.delete(key)
     showCiStatus($)
