@@ -61,6 +61,10 @@
 # (`pytest | tail && git commit`); see its section below. DEV_HOOKS_GUARD_MASKED:
 # deny (default) / ask / allow.
 #
+# Fourth check: a whole-tree `git add`, `git commit -a` or `git stash` that would take
+# changes this session's own tool calls didn't make, in a checkout other sessions share;
+# see its section below. DEV_HOOKS_GUARD_SHARED: deny (default) / ask / allow.
+#
 # Advisory by design; opt out of the whole hook per repo/user with
 # DEV_HOOKS_BASH_GUARD=false (in .claude settings "env").
 
@@ -906,6 +910,97 @@ if [ -n "$MASKED" ]; then
     ask | ASK | Ask) reminder_emit_decision ask "dev-hooks guard — please confirm: $REASON" ;;
     *) reminder_emit_decision deny "BLOCKED by dev-hooks guard: $REASON" ;;
   esac
+fi
+
+# ── a whole-tree git command that sweeps in work this session didn't do ──────────────
+# Several sessions often share one checkout, so `git add -A`, `git commit -a` or a plain
+# `git stash` takes another session's (or the person's own) changes along. When this
+# session's own write calls (reminder_session_own_paths) don't cover every file the
+# command would take, it is refused with both lists, so Claude names its own files. Only
+# whole-tree forms count: `git add` of a directory (`.` included) or `-A`/`-u`, `commit`
+# with `-a`, `stash` with no pathspec. Silent when ownership can't be read.
+# DEV_HOOKS_GUARD_SHARED: deny (default) / ask / allow.
+SWEEP=""
+case "${DEV_HOOKS_GUARD_SHARED:-deny}" in
+  allow | ALLOW | off | OFF | false | FALSE | False | 0 | no | NO) ;;
+  *)
+    if [[ $COMMAND == *git* ]] && [[ $COMMAND =~ (add|commit|stash) ]]; then
+      sweep_specs=() sweep_untracked=1
+      while IFS= read -r seg; do
+        seg_parse "$seg"
+        [ "$NAME" = git ] || continue
+        seg_git_sub
+        case "$GIT_SUB" in
+          add)
+            all=""
+            for a in "${ARGS[@]}"; do
+              case "$a" in -A | --all | -u | --update | --no-ignore-removal) all=1 ;; esac
+              [[ $a == -u || $a == --update ]] && sweep_untracked=""
+            done
+            reminder_git_target_dir add
+            for a in "${GIT_REST[@]}"; do
+              unquote "$a"
+              if [ -d "$REPLY/$UQ" ] || [ "$UQ" = :/ ]; then sweep_specs+=("$UQ"); fi
+            done
+            [ -n "$all" ] && [ "${#GIT_REST[@]}" -eq 0 ] && sweep_specs=(:/)
+            ;;
+          commit)
+            for a in "${ARGS[@]}"; do
+              case "$a" in
+                --all) sweep_specs=(:/) ;;
+                --*) ;;
+                -*a*) sweep_specs=(:/) ;;
+              esac
+            done
+            sweep_untracked=""
+            reminder_git_target_dir commit
+            ;;
+          stash)
+            case "${GIT_REST[0]:-push}" in push | save) ;; *) continue ;; esac
+            [ "${#GIT_REST[@]}" -le 1 ] || continue
+            sweep_untracked=""
+            for a in "${ARGS[@]}"; do
+              case "$a" in -u | --include-untracked | -a | --all) sweep_untracked=1 ;; esac
+            done
+            sweep_specs=(:/)
+            reminder_git_target_dir stash
+            ;;
+        esac
+        if [ "${#sweep_specs[@]}" -gt 0 ]; then
+          SWEEP="git $GIT_SUB"
+          break
+        fi
+      done <<<"$SEGMENTS"
+    fi
+    ;;
+esac
+
+if [ -n "$SWEEP" ] && cd "$REPLY" 2>/dev/null && git rev-parse --git-dir >/dev/null 2>&1; then
+  TRANSCRIPT=$(printf '%s' "$INPUT" | jq -r '.transcript_path // ""' 2>/dev/null)
+  if reminder_session_own_paths; then
+    others=() taken=0
+    while IFS= read -r -d '' entry; do
+      if [ -n "${rename_src:-}" ]; then
+        rename_src=""
+        continue
+      fi
+      case "${entry:0:2}" in [RC]? | ?[RC]) rename_src=1 ;; esac
+      [ -z "$sweep_untracked" ] && [ "${entry:0:2}" = "??" ] && continue
+      taken=$((taken + 1))
+      grep -qxF -- "${entry:3}" <<<"$SESSION_OWN_PATHS" || others+=("${entry:3}")
+    done < <(git status --porcelain -z -- "${sweep_specs[@]}" 2>/dev/null)
+    if [ "${#others[@]}" -gt 0 ]; then
+      # shellcheck disable=SC2016 # backticks are markdown, not a substitution
+      list=$(printf '`%s`, ' "${others[@]:0:8}")
+      list=${list%, }
+      [ "${#others[@]}" -gt 8 ] && list="$list and $((${#others[@]} - 8)) more"
+      REASON="\`$SWEEP\` would take ${#others[@]} of $taken changed file(s) this session did not edit — another session's work in this shared checkout, or the person's own: $list. Name this session's files instead (\`git add <file>…\`, \`git commit <file>…\`, \`git stash push -- <file>…\`); if the person asked for everything, name the others too."
+      case "${DEV_HOOKS_GUARD_SHARED:-deny}" in
+        ask | ASK | Ask) reminder_emit_decision ask "dev-hooks guard — please confirm: $REASON" ;;
+        *) reminder_emit_decision deny "BLOCKED by dev-hooks guard: $REASON" ;;
+      esac
+    fi
+  fi
 fi
 
 # ── opt-in: committing/pushing while sitting on the main/master branch ────────────
