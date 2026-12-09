@@ -190,6 +190,27 @@ def test_ci_failures_counts_distinct_commits_and_lists_silent_failed_jobs(tmp_pa
     )
     assert "b.spec.ts > loads" in only_spec.stdout, only_spec
     assert "saves once" not in only_spec.stdout
+    listed = json.loads((fake / "runs.json").read_text())
+    for run in listed:
+        run["headBranch"] = "main" if run["databaseId"] == 2 else "feature"
+    (fake / "runs.json").write_text(json.dumps(listed))
+    main_only = subprocess.run(
+        [
+            "bash",
+            str(SCRIPTS / "ci_failures.sh"),
+            "-R",
+            "o/r",
+            "-b",
+            "^main$",
+            "Checks",
+        ],
+        capture_output=True,
+        text=True,
+        env=os.environ
+        | {"PATH": f"{gh.parent}:{os.environ['PATH']}", "FAKE": str(fake)},
+    )
+    assert "runs: 1 (1 not green)" in main_only.stdout, main_only
+    assert "Passed only on retry" not in main_only.stdout
     (fake / "annotations-20.json").unlink()  # that call now fails
     partial = subprocess.run(
         ["bash", str(SCRIPTS / "ci_failures.sh"), "-R", "o/r", "Checks"],
@@ -199,6 +220,160 @@ def test_ci_failures_counts_distinct_commits_and_lists_silent_failed_jobs(tmp_pa
         | {"PATH": f"{gh.parent}:{os.environ['PATH']}", "FAKE": str(fake)},
     )
     assert "left out: 1" in partial.stdout and "Passed only on retry" in partial.stdout
+
+
+GH_TIMING = """#!/usr/bin/env bash
+case "$1 $2" in
+"run list") cat "$FAKE/runs.json" ;;
+"api rate_limit") echo "$REMAINING" ;;
+"api repos/o/r/actions/runs/"*) cat "$FAKE/jobs-$(basename "$(dirname "$2")").json" ;;
+*) echo "unexpected: $*" >&2; exit 1 ;;
+esac
+"""
+
+
+def _job(name, conclusion, start, end, steps=()):
+    return {
+        "name": name,
+        "conclusion": conclusion,
+        "started_at": start,
+        "completed_at": end,
+        "steps": [
+            {"name": n, "conclusion": "success", "started_at": s, "completed_at": e}
+            for n, s, e in steps
+        ],
+    }
+
+
+@needs_jq
+def test_ci_timing_gives_per_day_percentiles_of_sampled_runs(tmp_path):
+    fake = tmp_path / "fake"
+    fake.mkdir()
+    runs = [  # id, conclusion, event, branch, created/started, updated
+        (1, "success", "push", "main", "2026-12-01T10:00:00Z", "2026-12-01T10:01:40Z"),
+        (2, "success", "push", "main", "2026-12-01T12:00:00Z", "2026-12-01T12:03:20Z"),
+        (3, "failure", "push", "main", "2026-12-01T14:00:00Z", "2026-12-01T14:09:00Z"),
+        (
+            4,
+            "success",
+            "merge_group",
+            "mergify/merge-queue/a",
+            "2026-12-02T09:00:00Z",
+            "2026-12-02T09:01:00Z",
+        ),
+        (
+            5,
+            "success",
+            "pull_request",
+            "feature",
+            "2026-12-02T10:00:00Z",
+            "2026-12-02T11:00:00Z",
+        ),
+        (6, "success", "push", "main", "2026-12-02T08:00:00Z", "2026-12-02T08:00:30Z"),
+    ]
+    (fake / "runs.json").write_text(
+        json.dumps(
+            [
+                {
+                    "databaseId": i,
+                    "conclusion": c,
+                    "event": ev,
+                    "headBranch": b,
+                    "createdAt": s,
+                    "startedAt": s,
+                    "updatedAt": u,
+                }
+                for i, c, ev, b, s, u in runs
+            ]
+        )
+    )
+    jobs = {
+        2: [
+            _job(
+                "test",
+                "success",
+                "2026-12-01T12:00:10Z",
+                "2026-12-01T12:01:50Z",
+                [
+                    # a step may carry fractions and an offset: 12:00:20Z to 12:01:40Z
+                    (
+                        "Run tests",
+                        "2026-12-01T12:00:20.000+00:00",
+                        "2026-12-01T13:01:40.000+01:00",
+                    ),
+                    ("Checkout", "2026-12-01T12:00:10Z", "2026-12-01T12:00:12Z"),
+                ],
+            ),
+            _job("lint", "failure", "2026-12-01T12:00:10Z", "2026-12-01T12:00:20Z"),
+        ],
+        1: [
+            _job(
+                "test",
+                "success",
+                "2026-12-01T10:00:00Z",
+                "2026-12-01T10:00:50Z",
+                [("Run tests", "2026-12-01T10:00:05Z", "2026-12-01T10:00:45Z")],
+            )
+        ],
+        # no jobs for run 3: the latest push of 1 Dec failed, so green runs 1 and 2 are read
+        4: [_job("test", "success", "2026-12-02T09:00:00Z", "2026-12-02T09:01:10Z")],
+        6: [_job("test", "success", "2026-12-02T08:00:00Z", "2026-12-02T08:00:20Z")],
+    }
+    for run, js in jobs.items():
+        (fake / f"jobs-{run}.json").write_text(json.dumps({"jobs": js}))
+    gh = tmp_path / "bin/gh"
+    gh.parent.mkdir()
+    gh.write_text(GH_TIMING)
+    gh.chmod(0o755)
+
+    def timing(remaining, k="2"):
+        return subprocess.run(
+            [
+                "bash",
+                str(SCRIPTS / "ci_timing.sh"),
+                "-R",
+                "o/r",
+                "-k",
+                k,
+                "-b",
+                "^(main|mergify/merge-queue/)",
+                "Checks",
+            ],
+            capture_output=True,
+            text=True,
+            env=os.environ
+            | {
+                "PATH": f"{gh.parent}:{os.environ['PATH']}",
+                "FAKE": str(fake),
+                "REMAINING": remaining,
+            },
+        )
+
+    done = timing("100")
+    assert done.returncode == 0, done.stderr
+    out = done.stdout
+    assert "runs: 5," in out and "merge_group 1, push 4" in out
+    # the 2 green pushes of 1 Dec, and on 2 Dec one push and one merge-queue run
+    assert "job reads: 4" in out and "left out" not in out
+    assert ["2026-12-02", "push", "1", "20", "20", "job: test"] in [
+        line.split(None, 5) for line in out.splitlines()
+    ]
+    rows = [
+        line.split(None, 5) for line in out.splitlines() if line.startswith("2026-")
+    ]
+    assert ["2026-12-01", "push", "2", "100", "200", "run: (whole run)"] in rows
+    assert ["2026-12-01", "push", "2", "50", "100", "job: test"] in rows
+    assert ["2026-12-02", "merge_group", "1", "70", "70", "job: test"] in rows
+    assert ["2026-12-01", "push", "2", "40", "80", "step: test / Run tests"] in rows
+    assert "Checkout" not in out and "lint" not in out and "3600" not in out
+    # one per day and event, not per day: 2 Dec keeps its push and its merge-queue run
+    assert "job reads: 3" in timing("100", k="1").stdout
+    assert timing("100", k="x").returncode == 2
+    over = timing("4")
+    assert over.returncode == 1 and "lower -n or -k" in over.stderr, over
+    (fake / "jobs-4.json").write_text("{}")  # no .jobs: counted, not silently empty
+    unknown = timing("")
+    assert "rate limit unknown" in unknown.stdout and "left out: 1" in unknown.stdout
 
 
 def _report(tmp_path, name, statuses):

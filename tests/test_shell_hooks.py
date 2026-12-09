@@ -1035,6 +1035,51 @@ def test_data_before_design_silent_on_cues_that_are_not_a_view_request(
     assert r.stdout.strip() == ""
 
 
+# ── test-suite-tuning-reminder.sh (UserPromptSubmit) ────────────────────────────────
+def _run_test_suite_tuning(tmp_path, prompt):
+    payload = {"prompt": prompt, "cwd": "/x/y", "session_id": "tst"}
+    return run_hook(
+        "test-suite-tuning-reminder.sh",
+        stdin=json.dumps(payload),
+        env=base_env(TMPDIR=str(tmp_path), DEV_HOOKS_FIRE_LOG=None),
+    )
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        # typed prompts from the prompt log, 3-7 Dec 2026
+        "can you look at the flaky CI test (also on mergify) and fix them?",
+        "Mergify says these tests are flaky. Are these currently being worked on?",
+        "could you assess the CI and flaky tests etc like we did on friday?",
+        "I asked to speed up CI etc this morning. did that actually work?",
+        "these tests pass alone but time out in the full run, fix them",
+        "the e2e suite got so much slower this week",
+    ],
+)
+def test_test_suite_tuning_fires_on_flaky_or_slow_tests(tmp_path, prompt):
+    r = _run_test_suite_tuning(tmp_path, prompt)
+    assert r.returncode == 0
+    assert_json_with(r.stdout, "test-suite-tuning")
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        *INJECTED_PROMPTS,
+        "the wifi here is flaky, can you retry the download?",
+        "the dashboard page is slow to load",
+        "write tests for the new invoice export feature",
+        "why did this one PR fail CI on a lint error",
+        "fix the latest test failure in the unit suite",
+    ],
+)
+def test_test_suite_tuning_silent_without_a_test_and_a_flake_cue(tmp_path, prompt):
+    r = _run_test_suite_tuning(tmp_path, prompt)
+    assert r.returncode == 0
+    assert r.stdout.strip() == ""
+
+
 def test_typed_prompt_filters_match():
     # The writing plugin can't source dev-hooks' lib, so it carries a copy of the filter; a
     # drifted copy fires on injected prompts again without erroring.
