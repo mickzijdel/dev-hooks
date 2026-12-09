@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Which tests fail, or pass only on a retry, across a workflow's recent runs on GitHub Actions.
-#   ci_failures.sh [-R OWNER/REPO] [-n RUNS] [-m TITLE_REGEX] WORKFLOW
+#   ci_failures.sh [-R OWNER/REPO] [-n RUNS] [-b BRANCH_REGEX] [-m TITLE_REGEX] WORKFLOW
 # Reads the check-run annotations of the last RUNS completed runs (default 100), green ones
 # too, and every attempt of a re-run job: one API call per run plus one per job, no logs.
+# -b keeps the runs whose branch matches, counted after RUNS: '^(main|mergify/merge-queue/)'
+# for main and a merge queue, whose code already passed its pull-request checks.
 # About a second per run: run it in the background above 100 runs. Prints the date range the
 # runs cover, then one line per annotation title: distinct head commits, runs, last date, level.
 # A job that failed or timed out with no test annotation is listed at the end: read its log.
@@ -13,30 +15,35 @@ set -uo pipefail
 repo=""
 runs=100
 match=' > |::|#test_|[Rr]etr|[Ff]laky'
-while getopts "R:n:m:" opt; do
+branch=""
+while getopts "R:n:b:m:" opt; do
   case "$opt" in
     R) repo="$OPTARG" ;;
     n) runs="$OPTARG" ;;
+    b) branch="$OPTARG" ;;
     m) match="$OPTARG" ;;
     *) exit 2 ;;
   esac
 done
 shift $((OPTIND - 1))
 if [ $# -ne 1 ]; then
-  echo "usage: ci_failures.sh [-R OWNER/REPO] [-n RUNS] [-m TITLE_REGEX] WORKFLOW (names: gh workflow list)" >&2
+  echo "usage: ci_failures.sh [-R OWNER/REPO] [-n RUNS] [-b BRANCH_REGEX] [-m TITLE_REGEX] WORKFLOW (names: gh workflow list)" >&2
   exit 2
 fi
-if ! jq -n --arg m "$match" '"" | test($m)' >/dev/null 2>&1; then
-  echo "ci_failures.sh: -m is not a regular expression jq accepts: $match" >&2
-  exit 2
-fi
+for re in "$match" "$branch"; do
+  if ! jq -n --arg m "$re" '"" | test($m)' >/dev/null 2>&1; then
+    echo "ci_failures.sh: not a regular expression jq accepts: $re" >&2
+    exit 2
+  fi
+done
 [ -n "$repo" ] || repo="$(gh repo view --json nameWithOwner -q .nameWithOwner)" || exit 1
 
 list="$(gh run list -R "$repo" --workflow "$1" --status completed --limit "$runs" \
-  --json databaseId,conclusion,headSha,createdAt)" || exit 1
+  --json databaseId,conclusion,headSha,headBranch,createdAt)" || exit 1
+list="$(jq --arg b "$branch" '[.[] | select(.headBranch // "" | test($b))]' <<<"$list")"
 count="$(jq length <<<"$list")"
 if [ "$count" -eq 0 ]; then
-  echo "ci_failures.sh: no completed run of workflow '$1' in $repo" >&2
+  echo "ci_failures.sh: no completed run of workflow '$1' in $repo${branch:+ on a branch matching $branch}" >&2
   exit 1
 fi
 jq -r '"runs: \(length) (\(map(select(.conclusion != "success")) | length) not green), " +
