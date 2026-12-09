@@ -362,7 +362,9 @@ session-status pane, which reads the same end report for one session. Rules lear
   `reminder_runs_git <sub> [operand]` (does $COMMAND run `git <sub>`, as `git push` or `git worktree
   add`? Read from `shell-segments.awk`'s
   segments via `seg_parse`/`seg_git_sub`, now in the lib, so text that only mentions it doesn't
-  count; never grep the raw command for a subcommand),
+  count; never grep the raw command for a subcommand; `seg_parse` also sets `SEG_AND` when `&&`
+  follows and `SEG_INNER` for a command nested in a substitution or `bash -c`, and keeps those
+  markers out of REDIRS),
   `reminder_git_target_dir <words…>` (the directory the first `git <words…>` in $COMMAND runs
   in — following `cd` segments and `-C` — in `$REPLY`; use it, never `$CWD`, for "the repo this
   git command acts on", since `cd other && git commit` acts on `other`),

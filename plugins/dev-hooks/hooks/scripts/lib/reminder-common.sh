@@ -527,16 +527,23 @@ US=$'\037'
 RDM=$'\035'
 
 # Dissect one segment into NAME (the command word, any path prefix stripped), ARGS, and
-# REDIRS (its redirections, marker stripped: `>/dev/null`, `2>&1`, `<file`).
+# REDIRS (its redirections, marker stripped: `>/dev/null`, `2>&1`, `<file`). The chain
+# markers go to flags instead of REDIRS: SEG_AND (`&&` follows) and SEG_INNER (nested in
+# another command's substitution, `bash -c` or `eval`).
 seg_parse() {
   local -a w
   local x
   IFS="$US" read -ra w <<<"$1"
   NAME="" ARGS=() REDIRS=()
+  # shellcheck disable=SC2034
+  SEG_AND="" SEG_INNER=""
   [ "${#w[@]}" -eq 0 ] && return
   NAME="${w[0]##*/}"
   for x in "${w[@]:1}"; do
+    # shellcheck disable=SC2034 # SEG_* are read by the hook that parses the segment
     case "$x" in
+      "$RDM=and") SEG_AND=1 ;;
+      "$RDM=inner") SEG_INNER=1 ;;
       "$RDM"*) REDIRS+=("${x#"$RDM"}") ;;
       *) ARGS+=("$x") ;;
     esac

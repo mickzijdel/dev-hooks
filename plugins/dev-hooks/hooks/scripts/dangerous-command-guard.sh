@@ -57,6 +57,10 @@
 # `${#VAR}` — since those are the forms to reach for; `${VAR:-word}` is *not* one of
 # them and is caught.
 #
+# Third check: a commit or push gated by a check whose failure a pipe hides
+# (`pytest | tail && git commit`); see its section below. DEV_HOOKS_GUARD_MASKED:
+# deny (default) / ask / allow.
+#
 # Advisory by design; opt out of the whole hook per repo/user with
 # DEV_HOOKS_BASH_GUARD=false (in .claude settings "env").
 
@@ -797,6 +801,110 @@ if [ -n "$SECRET_ASK" ]; then
     *)
       reminder_emit_decision deny "BLOCKED: $REASON If you genuinely need the value on screen, run it yourself outside the agent."
       ;;
+  esac
+fi
+
+# ── a check whose failure a pipe hides from the commit or push it gates ─────────────
+# A pipeline returns its last command's status, so `pytest | tail -5 && git commit`
+# commits on failing tests. Only a check (a test runner, linter, build or a script named
+# like one) piped into an output filter counts, whose `&&` chain reaches `git commit` or
+# `git push`; `set -o pipefail` first, or reading PIPESTATUS, clears it. Top-level
+# commands only: a substitution's or `bash -c`'s own commands are left alone.
+# DEV_HOOKS_GUARD_MASKED: unset / deny (default) | ask | allow / off.
+is_check() {
+  local n=${1##*/} raw=$1
+  shift
+  case "$n" in
+    pytest | tox | nox | ruff | mypy | pyright | flake8 | pylint | black | isort | make | gmake | ninja | ctest | \
+      tsc | eslint | prettier | biome | jest | vitest | mocha | playwright | gradle | gradlew | mvn | rake | rspec | \
+      rubocop | standardrb | shellcheck | shfmt | bats | pre-commit | hk | gitleaks | jscpd | actionlint | zizmor)
+      return 0
+      ;;
+    cargo) [[ ${1:-} =~ ^(test|nextest|clippy|build|check|fmt)$ ]] ;;
+    go) [[ ${1:-} =~ ^(test|vet|build)$ ]] ;;
+    rails) [[ ${1:-} =~ ^(test|spec)(:|$) ]] ;;
+    npm | pnpm | yarn | bun)
+      case "${1:-}" in
+        test | t | run | run-script | lint | build | check | typecheck) return 0 ;;
+        exec | x) shift && is_check "$@" ;;
+        *) return 1 ;;
+      esac
+      ;;
+    # runners: judge the command they run, past their own subcommand and flags
+    uv | poetry | pipenv | hatch | bundle | mise | npx | bunx | uvx | rtk)
+      case "$n" in
+        npx | bunx | uvx) ;;
+        *)
+          [[ ${1:-} =~ ^(run|exec|x|proxy)$ ]] || return 1
+          shift
+          ;;
+      esac
+      while [ $# -gt 0 ] && [[ $1 == -* ]]; do shift; done
+      [ $# -gt 0 ] && is_check "$@"
+      ;;
+    python | python3 | python3.*)
+      [ "${1:-}" = -m ] && shift && is_check "$@"
+      ;;
+    # the shell's own `test`, not a bin/test script
+    test | '[' | '[[') [[ $raw == */* ]] ;;
+    *) [[ $n =~ (^|[-_.])(tests?|checks?|lint|verify|validate|build|compile|audit|ci)([-_.]|$) ]] ;;
+  esac
+}
+
+MASKED=""
+case "${DEV_HOOKS_GUARD_MASKED:-deny}" in
+  allow | ALLOW | off | OFF | false | FALSE | False | 0 | no | NO) ;;
+  *)
+    if [[ $COMMAND == *"|"*"&&"* ]] && [[ $COMMAND != *[Pp][Ii][Pp][Ee][Ss][Tt][Aa][Tt][Uu][Ss]* ]]; then
+      pipefail="" in_pipe="" pipe_check="" chain=""
+      while IFS= read -r seg; do
+        seg_parse "$seg"
+        [ -n "$SEG_INNER" ] && continue
+        [ -z "$NAME" ] && continue
+        if [ -n "$chain" ] && [ "$NAME" = git ]; then
+          seg_git_sub
+          case "$GIT_SUB" in
+            commit | push)
+              MASKED="\`git $GIT_SUB\` would run even if \`$chain\` fails: a pipeline returns the status of its last command, here \`$NAME_FILTER\`."
+              break
+              ;;
+          esac
+        fi
+        if [ "$NAME" = set ]; then
+          prev=""
+          for a in "${ARGS[@]}"; do
+            [ "$a" = pipefail ] && case "$prev" in -*o*) pipefail=1 ;; +*o*) pipefail="" ;; esac
+            prev=$a
+          done
+        fi
+        piped=""
+        for r in "${REDIRS[@]}"; do [ "$r" = =piped ] && piped=1; done
+        [ -z "$in_pipe" ] && pipe_check=""
+        if [ -n "$piped" ]; then
+          [ -z "$pipe_check" ] && is_check "${seg%%"$US"*}" "${ARGS[@]}" && pipe_check=$NAME
+          in_pipe=1
+          continue
+        fi
+        # the last stage of a pipeline, or a plain command: either ends a chain link
+        if [ -n "$in_pipe" ] && [ -n "$pipe_check" ] && [ -z "$pipefail" ]; then
+          case "$NAME" in
+            tail | head | grep | egrep | fgrep | rg | cat | tee | wc | sed | awk | cut | sort | uniq | tr | less | more | column | nl | fold | jq)
+              chain=$pipe_check NAME_FILTER=$NAME
+              ;;
+          esac
+        fi
+        in_pipe=""
+        [ -z "$SEG_AND" ] && chain=""
+      done <<<"$SEGMENTS"
+    fi
+    ;;
+esac
+
+if [ -n "$MASKED" ]; then
+  REASON="$MASKED Run the check unpiped (\`check && git commit …\`), or send its output to a file and read it afterwards (\`check > out.log 2>&1 && git commit …; tail out.log\`); \`set -o pipefail;\` at the start of the command also works."
+  case "${DEV_HOOKS_GUARD_MASKED:-deny}" in
+    ask | ASK | Ask) reminder_emit_decision ask "dev-hooks guard — please confirm: $REASON" ;;
+    *) reminder_emit_decision deny "BLOCKED by dev-hooks guard: $REASON" ;;
   esac
 fi
 
