@@ -1633,3 +1633,41 @@ PRs opened this run:
 | Feed https://upliftai.substack.com/feed | fetch failed: proxy | Problem | Blocked by network policy. |
 | Feed https://claude.dev/rss.xml | fetch failed: proxy | Problem | Blocked by network policy. |
 | Page https://ai-automations-db.vercel.app/database | fetch failed: proxy | Problem | Blocked by network policy. |
+
+## 2026-12-09
+
+Sources scanned (7-day window; entries already logged on 2026-12-05 are not repeated):
+- `nateberkopec/dotfiles`: 2 new commits (`c6bf71b`, `2ffadf8`).
+- `benthamite/dotfiles`: 97 commits dated 2026-12-03 to 12-07. They were pushed after the 2026-12-05 run, which saw none past `aa2dd43`.
+- Feeds: Claude Code changelog 2.1.339 and 2.1.340 are new. ai-productivity-digest, the upliftai Substack and claude.dev RSS could not be reached.
+- Pages: ai-automations-db.vercel.app/database could not be reached.
+
+PRs opened this run:
+- https://github.com/mickzijdel/dev-hooks/pull/59: dangerous-command-guard blocks `pytest | tail && git commit` (benthamite `8ea15e5`, masked_failure).
+- https://github.com/mickzijdel/dev-hooks/pull/60 (stacked on #59): dangerous-command-guard refuses a whole-tree `git add -A`/`commit -a`/`stash` that would take changes this session didn't make (benthamite `171694a` commit-own, `8ea15e5` shared_checkout_git).
+- https://github.com/mickzijdel/dev-hooks/pull/61: brief-back's Your move parks asks that block nothing (benthamite `149f602`).
+
+| Suggestion | Source | Decision | Reasoning |
+|---|---|---|---|
+| Port `bin/commit-own` itself: commit named files or hunks through a private index, refuse when HEAD moved, run hooks on exactly what is committed | benthamite commit `171694a` | Deferred | PR #60 gets most of the benefit with a guard that points Claude at explicit paths. Revisit if hunk-level commits in a file two sessions both edited turn out to matter. |
+| `stale-path-sweep`: after a rename or move, list what still points at the old path outside the repo (shell rc files, launchd plists, symlinks, agent configs, local state) | benthamite commit `25b3985` | Deferred | A good done-check for a move, but 565 lines aimed at macOS and Emacs locations. A candidate for the script library if moves here start leaving stale references. |
+| Secret guard: judge inline interpreter code (`python3 -c`, `node -e`) and each `~/.ssh` path on its own; parse jq filters over 1Password items | benthamite commit `df3b239` | Deferred | dangerous-command-guard reads heredocs fed to a shell but not `python3 -c "print(open('.env').read())"`. Worth a test-first check next run. |
+| Guard denial messages name the word or key that matched and say that no part of a compound command ran; inline Python that provably runs nothing is not read as a command | benthamite commit `8ea15e5` | Duplicate | The quote-aware segmenter already skips text a command only carries. Every deny names the matched command. |
+| Session learnings: at most two candidates per session, each tagged with a mechanism slug, clustered by session count, plus a weekly digest and a review skill | benthamite commit `2d9628d` | Deferred | The clustering idea could help the skill-candidate queue that automation-review reads (8,859 uncollated candidates is the failure it fixes). Revisit if that queue grows unread. |
+| Remind agents of automation and repair notes when they write a launchd plist, a scheduled workflow or wrangler crons (`Result.advice`, additionalContext without an allow) | benthamite commit `a6e9ce9` | Rejected | It points at personal context notes. github-actions and loop-oversight already cover scheduled work. |
+| Recurring-failures principle (cause stays open until a monitor shows it gone), repair principle and one watchdog standard for automations, alerting channel rules | benthamite commits `8c79ff7`, `04e506f`, `1e19552`, `31d90f4` | Duplicate | one-fix and loop-oversight cover the generic part. The rest is a personal alerting setup. |
+| `Docs-none: <reason>` commit trailer that waives a doc-update requirement; commit-msg blocks when pre-commit's record is missing | benthamite commits `da00ecd`, `241f4c0` | Out of scope | Built on their own git-hook dispatcher and Elisp doc gate. |
+| Deny reads of paths named in a local, untracked private-names file | benthamite commit `a788f5e` | Rejected | Claude Code's own `permissions.deny` Read rules in local settings already do this. |
+| Global instructions: a zsh/BSD shell-pitfalls section; gated-actions reference for decision lists | benthamite commits `9e4fd1c`, `8e76a71` | Out of scope | zsh and macOS specifics, and a personal list of gated actions. The pipe-masks-status pitfall became PR #59. |
+| security-audit: self-custody crypto wallets, news-themed lures, smart TVs in the device inventory, infosec.diy | benthamite commits `8417793`, `278d961`, `23cd6de` | Deferred | Possible rows for personal-security's audit. Check against its checklist next run. |
+| Emacs freeze incidents, timers, minibuffer dialogs, Org/eat forks, elisp json bytes, emacsclient limits, batch-test load path | benthamite commits `1494ff6`, `2df857b`, `995d997`, `2c51765`, `0580fe4`, `6000400` and about 30 more | Out of scope | Emacs configuration. |
+| Personal tools: pomodoro NFC break lock, auto-subtitle, order-salads, phone ActivityWatch sync, Time Machine stall gate, rootclaim skill, gdoc/Slack routing, GitHub authorization grants, auto-mode allow rules, Codex reviewer effort | benthamite commits `06f8f2f`, `80f5d74`, `e8f4a3c`, `1eb0043`, `afc374d`, `b47f38f`, `45ba66c`, `a01d98d`, `54964ce` and others | Out of scope | Personal machine and account setup. |
+| Deterministic `dotf run` step results; drop the local Splash tool | nateberkopec commits `c6bf71b`, `2ffadf8` | Out of scope | Personal dotfiles installer. |
+| Use the new `messages`, `tools` and `from` options of `$.model.complete` in the asks mod | Claude Code changelog 2.1.339 | Deferred | `addTopic` makes one short call with no follow-up, so a cached prefix buys nothing yet. |
+| Mod code now runs without a JIT: measure the dev-hooks module's per-tool-call work (status pane `changePane`, facts queue) | Claude Code changelog 2.1.339 | Deferred | No slowness reported. Profile only if tool calls start to feel slow. |
+| Warning for hooks that edit tool input once auto mode's built-in safety check ends | Claude Code changelog 2.1.339 | Rejected | Checked: no dev-hooks, writing or thinking-tools hook returns `updatedInput`. |
+| Accept-edits mode asks before every `mv`; 64 KB frontmatter limit; Windows backslash handling; auto mode blocks flagged MCP browser actions; plugins load in open sessions without a reload | Claude Code changelog 2.1.339–2.1.340 | Out of scope | Harness behaviour that needs no change here: no skill's frontmatter is near 64 KB and no hook depends on `mv`. |
+| Feed https://epoch-research.github.io/ai-productivity-digest/feed.xml | fetch failed: proxy | Problem | Blocked by network policy. |
+| Feed https://upliftai.substack.com/feed | fetch failed: proxy | Problem | Blocked by network policy. |
+| Feed https://claude.dev/rss.xml | fetch failed: proxy | Problem | Blocked by network policy. |
+| Page https://ai-automations-db.vercel.app/database | fetch failed: proxy | Problem | Blocked by network policy. |
