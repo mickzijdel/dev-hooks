@@ -1,6 +1,6 @@
 ---
 name: test-suite-tuning
-description: Use to improve an existing test suite rather than write new tests: "prune the tests", "remove useless/redundant tests", "merge tests", "find missing tests", "what isn't tested", "speed up the test suite", "the tests are slow", "fix flaky tests", "this test fails randomly on CI", "audit test quality", or mutation testing (Stryker, mutant, mutmut). TypeScript/JavaScript (Vitest, Jest, Playwright), Rails (Minitest) and pytest. Not for test-first work on new code (test-driven-development).
+description: Use before fixing any flaky test or slow test run, and to improve an existing test suite rather than write new tests: "fix flaky tests", "this test fails randomly on CI or in the merge queue", "passes alone, times out in the full run", "the CI test job got slow", "speed up the test suite", "prune the tests", "remove useless/redundant tests", "merge tests", "find missing tests", "what isn't tested", "audit test quality", or mutation testing (Stryker, mutant, mutmut). TypeScript/JavaScript (Vitest, Jest, Playwright), Rails (Minitest) and pytest. Not for test-first work on new code (test-driven-development).
 allowed-tools:
   - Bash
   - Read
@@ -107,8 +107,10 @@ Read [references/flaky.md](references/flaky.md) before you start. In short:
 
 - **Look in CI history first.** A few local runs on a fast laptop find almost nothing.
   `scripts/ci_failures.sh` counts, per test, the commits at which CI recorded a failure or a
-  pass on retry. The tests at two or more unrelated commits, with the date range the runs
-  cover, are the work.
+  pass on retry. The tests at two or more unrelated commits on main and the merge queue,
+  with the date range the runs cover, are the work.
+- **Drop what is already fixed**: a test whose file got a commit on main or an open PR after
+  its last failure, or that another running session covers.
 - **Reproduce, and measure a rate**, in growing batches at full speed and slowed down. When the
   message names a race that needs a faster machine than yours, force the condition by hand.
 - **Prove each fix.** At a rate of 1 in 10, ten clean runs happen by chance one time in three:
@@ -121,7 +123,8 @@ Read [references/flaky.md](references/flaky.md) before you start. In short:
 
 Only where the profile shows a cost worth removing.
 Read [references/speed.md](references/speed.md). In short: measure where the time goes, and
-change only what the profile names. Before you rewrite a slow test or file, or decide not to,
+change only what the profile names. When CI got slow, start from `scripts/ci_timing.sh`:
+per-day p50 and p90 of each job and step. Before you rewrite a slow test or file, or decide not to,
 measure the most the rewrite could win: the suite without it against the suite with it. A
 suite that is already fast and evenly spread has no speed work: say so and move on.
 
