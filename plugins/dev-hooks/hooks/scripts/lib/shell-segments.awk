@@ -18,7 +18,9 @@
 # A command whose output is captured into a variable (`v=$(fnox get X)`,
 # `KEY="$(cat master.key)" bin/rails …`, `export T=$(…)`) prints nothing, so its line
 # carries an extra `\035=captured` word, as do the commands nested inside it; so does
-# one whose output is only compared by `[`, `[[` or `test`.
+# one whose output is only compared by `[`, `[[` or `test`. A command piped into the next
+# carries `\035=piped`, one followed by `&&` carries `\035=and`, and one nested inside
+# another (a substitution, `bash -c`, `eval`, `ssh host …`) carries `\035=inner`.
 #
 # On an unbalanced quote or substitution it prints the old quote-blind split instead
 # (split on ; & | and newlines, then on blanks), so a parse failure never hides a command.
@@ -193,7 +195,7 @@ function exec_start(a, n, dashdash,    k, j, target) {
 function emit(seg,    f, a, n, all, name, k, host, rest, redirs, raw, ex) {
   f = finish(seg, 1)
   if (f == "") return
-  OUT = OUT f (CAP[D] ? US RD "=captured" : "") "\n"
+  OUT = OUT f (CAP[D] ? US RD "=captured" : "") (D > 1 ? US RD "=inner" : "") "\n"
   if (D > 8) return
   all = split(f, a, US)
   n = all
@@ -475,10 +477,14 @@ function tokenize(s,    n, i, c, nx, j, op, fd) {
       flushseg()
       i = (NH[D] > 0) ? heredocs(s, i + 1) : i + 1
     } else if (c == ";" || c == "&" || c == "|" || c == "(" || c == ")") {
-      # `|`/`|&` marks =piped so a check can see the reader; `||` is no pipe
+      # `|`/`|&` marks =piped so a check can see the reader; `||` is no pipe. `&&`
+      # marks =and, so a check can follow a chain to the command it gates.
       if (c == "|" && substr(s, i + 1, 1) != "|" && substr(s, i - 1, 1) != "|") {
         flushw()
         add(RD "=piped")
+      } else if (c == "&" && nx == "&") {
+        flushw()
+        add(RD "=and")
       }
       flushseg()
       i++

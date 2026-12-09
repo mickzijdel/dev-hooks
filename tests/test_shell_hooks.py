@@ -5524,6 +5524,7 @@ def _guard(command, *, cwd=None, **env_overrides):
     env_overrides.setdefault("DEV_HOOKS_GUARD_MAIN", None)
     env_overrides.setdefault("DEV_HOOKS_GUARD_DENY", None)
     env_overrides.setdefault("DEV_HOOKS_GUARD_SECRETS", None)
+    env_overrides.setdefault("DEV_HOOKS_GUARD_MASKED", None)
     payload = {"tool_input": {"command": command}, "session_id": "g1"}
     if cwd is not None:
         payload["cwd"] = str(cwd)
@@ -6168,6 +6169,52 @@ def test_catastrophic_check_still_wins_over_secrets(secret_tree):
     """A command doing both is reported as the destructive one, and denied."""
     r = _guard_in(secret_tree, "cat .env && rm -rf /")
     assert _decision(r) == "deny"
+
+
+# ── dangerous-command-guard.sh: a check's failure hidden by a pipe ───────────────────
+# A pipeline returns its last command's status, so `pytest | tail && git commit` commits
+# on failing tests.
+MASKED_COMMITS = [
+    "uv run pytest -q | tail -5 && git commit -m x",
+    "pytest | tail && git add . && git commit -m x",
+    "npm test 2>&1 | tail -20 && git push",
+    "make check | tee build.log && git push origin main",
+    "cd app && bundle exec rspec | tail -3 && git commit -am y",
+    "python3 -m pytest | grep -v warn && git commit -m z",
+    # Claude's usual heredoc commit message: the substitution's `cat` is nested
+    "bin/test | grep -v noise && git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n)\"",
+]
+
+UNMASKED = [
+    "set -o pipefail; pytest | tail && git commit -m x",
+    "set -euo pipefail; pytest | tail && git commit -m x",
+    "pytest > out.log 2>&1 && git commit -m x",
+    "pytest -q && git log | head && git push",
+    "git log | head && git commit -m x",
+    "rails routes | grep users && git commit -m y",
+    "test -f x | cat && git commit -m y",
+    "pytest | tail; git commit -m x",
+    "pytest | tail || git commit -m x",
+    "pytest | tail && echo ok",
+    "pytest | tail; [ ${PIPESTATUS[0]} -eq 0 ] && git commit -m x",
+    'git commit -m "pytest | tail && git push"',
+]
+
+
+@pytest.mark.parametrize("command", MASKED_COMMITS)
+def test_guard_denies_a_commit_behind_a_piped_check(command):
+    r = _guard(command)
+    assert _decision(r) == "deny"
+    assert "pipefail" in _guard_reason(r)
+
+
+@pytest.mark.parametrize("command", UNMASKED)
+def test_guard_silent_when_no_pipe_hides_a_check(command):
+    assert _guard(command).stdout == ""
+
+
+def test_guard_masked_check_can_be_switched_off():
+    assert _guard(MASKED_COMMITS[0], DEV_HOOKS_GUARD_MASKED="off").stdout == ""
 
 
 # ── dangerous-command-guard.sh: quote-aware segments ─────────────────────────────────
@@ -8742,6 +8789,7 @@ def test_every_guard_ask_carries_the_mod_prefix(tmp_path, secret_tree):
             'echo "${BWS_ACCESS_TOKEN:-UNSET}"',
             DEV_HOOKS_GUARD_SECRETS="ask",
         ),
+        _guard("pytest | tail && git commit -m x", DEV_HOOKS_GUARD_MASKED="ask"),
     ]
     for r in asks:
         assert _decision(r) == "ask"
