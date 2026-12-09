@@ -36,6 +36,8 @@ function world(on: On, options: { env?: Record<string, string>; workflows?: stri
     toasts: [] as string[],
     prompts: [] as string[],
     logs: [] as string[],
+    // How many CI watch prompts fail to submit before they go through.
+    failPrompts: 0,
   }
   mock.env(on, options.env ?? {})
   const state = new Map<string, unknown>()
@@ -83,6 +85,10 @@ function world(on: On, options: { env?: Record<string, string>; workflows?: stri
     return { value: undefined }
   })
   on('prompt.submit', (_$, e) => {
+    if (w.failPrompts > 0 && e.text.includes('CI watch')) {
+      w.failPrompts--
+      throw new Error('submit failed')
+    }
     w.prompts.push(e.text)
     return { text: e.text }
   })
@@ -186,6 +192,7 @@ test('when Auto-fix sends no event for the PR, the watch wakes the session itsel
   expect(watchPrompts(w)[0]).toContain('Auto-fix sent no event for PR #45')
 
   // The next failure wakes the session at once, until Auto-fix sends an event again.
+  w.runs = [run({ workflowName: 'e2e', conclusion: 'failure' })]
   await $.tool.call({ tool: 'Bash', command: 'git push' })
   await clock.advance(3_000)
   expect(watchPrompts(w)).toHaveLength(2)
@@ -207,8 +214,10 @@ test('a failed run wakes the session when the commit heads no open PR, or no rea
   expect(watchPrompts(w)).toHaveLength(1)
   expect(w.ghCalls.every(argv => argv[1] === 'run')).toBe(true)
 
-  // Auto-fix is on, but the pushed commit is not the head of an open PR.
+  // Auto-fix is on, but the pushed commit is not the head of an open PR. A different run
+  // fails, as the same failure on the same commit is not reported twice.
   w.prs = []
+  w.runs = [run({ workflowName: 'e2e', conclusion: 'failure' })]
   await $.prompt.submit({ text: AUTO_FIX_ON, wait: false, origin: SDK })
   await $.tool.call({ tool: 'Bash', command: 'git push' })
   await clock.advance(3_000)
@@ -357,6 +366,45 @@ test('a quiet push, which prints no ref lines, is still watched at HEAD', async 
   const ran = await $.tool.call({ tool: 'Bash', command: 'git push -q origin main' })
 
   expect(ran.context?.[0]).toContain('mickzijdel/dev-hooks@762caa3')
+})
+
+test('the same verdict on the same commit is reported once per session; a changed one reports again', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on)
+  push(on)
+  w.runs = [run({ workflowName: 'Migrate and Promote', conclusion: 'skipped' }), run({ workflowName: 'Playwright', conclusion: 'failure' })]
+
+  // Pushed again (another branch, a re-push): the watch restarts on the same commit.
+  for (let i = 0; i < 3; i++) {
+    await $.tool.call({ tool: 'Bash', command: 'git push' })
+    await clock.advance(3_000)
+  }
+  expect(watchPrompts(w)).toHaveLength(1)
+  expect(w.toasts).toHaveLength(1)
+  expect(w.logs.at(-1)).toContain('already reported (failure)')
+
+  // A rerun passes: a new verdict, so it is reported.
+  w.runs = [run({ workflowName: 'Playwright' })]
+  await $.tool.call({ tool: 'Bash', command: 'git push' })
+  await clock.advance(3_000)
+  expect(w.toasts.at(-1)).toBe('✓ CI passed · dev-hooks@762caa3')
+  expect(w.appended()).toBe(true)
+})
+
+test('a failure that could not be delivered is reported on the next watch of that commit', async ($, on) => {
+  const clock = mock.clock(on)
+  const w = world(on)
+  push(on)
+  w.runs = [run({ conclusion: 'failure' })]
+  w.failPrompts = 1
+
+  await $.tool.call({ tool: 'Bash', command: 'git push' })
+  await clock.advance(3_000)
+  expect(watchPrompts(w)).toEqual([])
+
+  await $.tool.call({ tool: 'Bash', command: 'git push' })
+  await clock.advance(3_000)
+  expect(watchPrompts(w)).toHaveLength(1)
 })
 
 const commentsEvent = (author: string, body: string) =>

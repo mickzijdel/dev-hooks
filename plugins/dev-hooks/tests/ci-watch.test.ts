@@ -17,6 +17,7 @@ import {
   parsePushOutput,
   pushDir,
   pushRepositories,
+  reportKey,
 } from '../hooks/ci-watch'
 import type { Run } from '../hooks/ci-watch'
 
@@ -72,6 +73,26 @@ test('gitDir finds the directory of any git subcommand, the same way', async () 
   expect(gitDir('git -C /repo commit -m x', '/s', 'commit')).toBe('/repo')
   expect(gitDir('cd .worktrees/x && git add . && git commit -m y', '/s', 'commit')).toBe('/s/.worktrees/x')
   expect(gitDir('cd /a && git -C /b push', '/s', 'push')).toBe(pushDir('cd /a && git -C /b push', '/s'))
+})
+
+test('gitDir reads every cd before the subcommand, across a multi-line commit message', async () => {
+  // A quiet push watches HEAD of this directory, so missing the cd watched the session's own repo.
+  const cmd = 'cd /other && git add f && git commit -q -m "subject\n\nbody line\n\nCo-Authored-By: x" && git push -q origin main'
+  expect(pushDir(cmd, '/s')).toBe('/other')
+  expect(pushDir('x | head -2 && cd /a && cd sub\ngit push', '/s')).toBe('/a/sub')
+  expect(pushDir('cd /a && git -C b push', '/s')).toBe('/a/b')
+  // A cd after the push says nothing about it.
+  expect(pushDir('git push && cd /a', '/s')).toBe('/s')
+  expect(pushDir('(cd /a && git push)', '/s')).toBe('/a')
+  // A cd after an earlier git command still counts; one in a closed subshell or a message doesn't.
+  expect(pushDir('git add -A && cd /b && git push -q', '/s')).toBe('/b')
+  expect(pushDir('git fetch && cd /b && git push', '/s')).toBe('/b')
+  expect(pushDir('(cd web && make) && git push -q', '/s')).toBe('/s')
+  expect(pushDir('git commit -m "x\ncd /evil\n" && git push', '/s')).toBe('/s')
+  expect(pushDir('cd /a && git commit -m "fix: git push docs" && cd /b && git push', '/s')).toBe('/b')
+  expect(pushDir('cd /a 2>/dev/null && git push', '/s')).toBe('/a')
+  expect(pushDir('cd /a && git -C /b commit -m x && git push', '/s')).toBe('/a')
+  expect(gitDir('git add . && cd ../b && git commit -m x', '/s', 'commit')).toBe('/s/../b')
 })
 
 test('parsePushOutput reads the remote and every ref line git prints', async () => {
@@ -170,6 +191,17 @@ test('a failure note names the failed run and how to read its log', async () => 
   const note = ciNote('mickzijdel/dev-hooks', SHA, 'failure', [failed])
   expect(note).toContain('CI FAILED')
   expect(note).toContain('gh run view 35830926133 --repo mickzijdel/dev-hooks --log-failed')
+  expect(note).not.toContain('Other runs:')
+
+  // The failed run leads and is named in the head line; skipped and passing runs follow.
+  const skipped = run({ workflowName: 'Migrate and Promote', conclusion: 'skipped', event: 'deployment_status' })
+  const playwright = run({ databaseId: 1, workflowName: 'Playwright', conclusion: 'failure' })
+  const mixed = ciNote('o/minerva', SHA, 'failure', [skipped, run(), playwright]).split('\n')
+  expect(mixed[0]).toBe('[dev-hooks CI watch] o/minerva@762caa3: CI FAILED on the commit you pushed: Playwright')
+  expect(mixed[1]).toContain('- Playwright: failure')
+  expect(mixed[2]).toBe('Other runs:')
+  expect(mixed.slice(3, 5).map(l => l.split(':')[0])).toEqual(['- Migrate and Promote', '- ci'])
+  expect(mixed.at(-1)).toContain('gh run view 1 ')
 
   // With Auto-fix on, the note hands the fix to Auto-fix's own event and says what happens without one.
   const watched = ciNote('mickzijdel/dev-hooks', SHA, 'failure', [failed], undefined, { pr: 45 })
@@ -182,6 +214,14 @@ test('a failure note names the failed run and how to read its log', async () => 
   const late = ciNote('mickzijdel/dev-hooks', SHA, 'failure', [failed], undefined, { pr: 45, late: true })
   expect(late).toContain('Auto-fix sent no event for PR #45 in 10 minutes')
   expect(late).toContain('--log-failed')
+})
+
+test('reportKey tells a repeat from a changed verdict or a different failure', async () => {
+  const fail = (name: string) => run({ workflowName: name, conclusion: 'failure' })
+  expect(reportKey('failure', [fail('b'), run(), fail('a')])).toBe(reportKey('failure', [fail('a'), fail('b')]))
+  expect(reportKey('failure', [fail('a')])).not.toBe(reportKey('failure', [fail('b')]))
+  expect(reportKey('success', [run()])).toBe('success')
+  expect(reportKey('none', [], 'gh: not logged in')).not.toBe(reportKey('none', []))
 })
 
 test('parseHeadPrs keeps only open PRs whose head is the commit', async () => {

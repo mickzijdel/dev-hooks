@@ -24,19 +24,71 @@ const resolveDir = (dir: string, cwd: string) => {
   return d.startsWith('/') ? d : `${cwd.replace(/\/$/, '')}/${d}`
 }
 
-// The directory a git subcommand ran in: `git -C <dir> <sub>`, a `cd <dir> &&` before it,
-// or cwd.
+// The simple commands of a shell line, outside quotes: split at ; & | and newlines, each
+// with its subshell depth. A quoted multi-line commit message stays inside its command.
+const shellCommands = (command: string): { text: string; depth: number }[] => {
+  const out: { text: string; depth: number }[] = []
+  let cur = ''
+  let depth = 0
+  let quote = ''
+  const end = () => {
+    if (cur.trim()) out.push({ text: cur.trim(), depth })
+    cur = ''
+  }
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i] ?? ''
+    if (quote) {
+      if (c === '\\' && quote === '"') cur += c + (command[++i] ?? '')
+      else cur += c
+      if (c === quote) quote = ''
+    } else if (c === '"' || c === "'") {
+      quote = c
+      cur += c
+    } else if (c === '\\') cur += c + (command[++i] ?? '')
+    else if (c === '(' || c === ')') {
+      end()
+      depth = Math.max(0, depth + (c === '(' ? 1 : -1))
+    } else if (';&|\n'.includes(c)) end()
+    else cur += c
+  }
+  end()
+  return out
+}
+
+const words = (text: string) => (text.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).filter(w => !/^\d*[<>]/.test(w))
+
+// The words after `git` up to its subcommand, when this command is `git … <sub>`.
+const gitOptions = (text: string, sub: string): string[] | null => {
+  const ws = words(text)
+  let i = 0
+  while (/^\w+=/.test(ws[i] ?? '')) i++
+  if (ws[i] !== 'git') return null
+  const opts: string[] = []
+  for (i++; i < ws.length; i++) {
+    const w = ws[i] ?? ''
+    if (!w.startsWith('-')) return w === sub ? opts : null
+    opts.push(w)
+    if (w === '-C' || w === '-c') opts.push(ws[++i] ?? '')
+  }
+  return null
+}
+
+// The directory a git subcommand ran in: each `cd <dir>` before it, in order, from cwd
+// (a `cd` inside a subshell ends with it), then its own `-C <dir>`.
 export const gitDir = (command: string, cwd: string, sub: string): string => {
-  const flag = new RegExp(
-    String.raw`(^|[^A-Za-z0-9_])git[ \t]+(?:\S+[ \t]+)*?-C[ \t]+("[^"]*"|'[^']*'|\S+)(?:[ \t]+\S+)*?[ \t]+${sub}`,
-    'm',
-  ).exec(command)
-  if (flag?.[2]) return resolveDir(flag[2], cwd)
-  const cd = new RegExp(
-    String.raw`(^|[;&|][ \t]*)cd[ \t]+("[^"]*"|'[^']*'|\S+)[ \t]*(&&|;)[^\n]*git([ \t]+\S+)*[ \t]+${sub}`,
-    'm',
-  ).exec(command)
-  if (cd?.[2]) return resolveDir(cd[2], cwd)
+  const dirs = [cwd]
+  for (const { text, depth } of shellCommands(command)) {
+    while (dirs.length > depth + 1) dirs.pop()
+    while (dirs.length < depth + 1) dirs.push(dirs.at(-1) ?? cwd)
+    const dir = dirs.at(-1) ?? cwd
+    const ws = words(text)
+    if (ws[0] === 'cd' && ws[1]) dirs[dirs.length - 1] = resolveDir(ws[1], dir)
+    const opts = gitOptions(text, sub)
+    if (opts) {
+      const c = opts.indexOf('-C')
+      return c >= 0 && opts[c + 1] ? resolveDir(opts[c + 1] ?? '', dir) : dir
+    }
+  }
   return cwd
 }
 
@@ -244,6 +296,18 @@ export const ciStatusLine = (watches: Watch[]): string | undefined => {
   return `CI: ${parts.join(' · ')}`
 }
 
+// What a report says, for spotting a repeat: the verdict, for a failure which runs failed,
+// and for no runs whether gh failed, so a different outcome on the same commit still reports.
+export const reportKey = (verdict: Verdict, runs: Run[], error?: string): string => {
+  if (verdict === 'failure') {
+    return `failure:${[...new Set(runs.filter(r => FAILED.has(r.conclusion)).map(r => r.workflowName))].sort().join(',')}`
+  }
+  return verdict === 'none' && error ? 'none:error' : verdict
+}
+
+// How many commits' reports a session keeps (the oldest go first).
+export const REPORTED_KEEP = 200
+
 const runLine = (r: Run) => `- ${r.workflowName}: ${r.conclusion || r.status} (${r.event}) ${r.url}`
 
 export const ciToast = (repo: string, sha: string, verdict: Verdict, runs: Run[]): string => {
@@ -281,14 +345,18 @@ export const ciNote = (
     case 'success':
       return [`${head}: CI passed.`, ...lines].join('\n')
     case 'failure': {
-      const failed = runs.find(r => FAILED.has(r.conclusion))
+      // Failed runs first and named in the head line: skipped deploy runs listed first
+      // would hide the run that broke.
+      const failedRuns = runs.filter(r => FAILED.has(r.conclusion))
+      const others = runs.filter(r => !FAILED.has(r.conclusion))
       return [
-        `${head}: CI FAILED on the commit you pushed.`,
-        ...lines,
+        `${head}: CI FAILED on the commit you pushed: ${failedRuns.map(r => r.workflowName).join(', ')}`,
+        ...failedRuns.map(runLine),
+        ...(others.length > 0 ? ['Other runs:', ...others.map(runLine)] : []),
         ...(autoFix?.late ? [`Auto-fix sent no event for PR #${autoFix.pr} in ${grace}, so this watch reports the failure.`] : []),
         autoFix && !autoFix.late
           ? `Auto-fix should report this failure on PR #${autoFix.pr} in its own event: act on that event, not on this note. If none comes in ${grace}, this watch wakes you with the failure.`
-          : `Find the cause (\`gh run view ${failed?.databaseId ?? '<id>'} --repo ${repo} --log-failed\`), fix it, and push the fix.`,
+          : `Find the cause (\`gh run view ${failedRuns[0]?.databaseId ?? '<id>'} --repo ${repo} --log-failed\`), fix it, and push the fix.`,
       ].join('\n')
     }
     case 'cancelled':
