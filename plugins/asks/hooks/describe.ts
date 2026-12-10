@@ -60,8 +60,35 @@ const STEERING = new Set(['YOUR MOVE', 'KIND', 'RECOMMEND', 'BLOCKS', 'PR', 'REV
 const FACT_ORDER = ['RISK', 'UNDO', 'DOES', 'CHANGED', 'NOT CHECKED']
 /** The sentence that names a batch of asks: "Three asks; yes to all clears them." */
 const BATCH = /^\s*(?:\d{1,2}|two|three|four|five|six|seven|eight|nine|ten|several)\s+asks\b/i
-/** An item's own recommendation of no: "**Recommend:** No.", "I recommend no", "Recommend: no". */
-const SAYS_NO = /\brecommend(?:ed|ation)?\b[:*\s]*no\b/i
+/**
+ * An item's own recommendation of no, as a Recommend line or sentence: "**Recommend:** No.", "Merge? Recommend no.",
+ * "Recommendation: no". Not "Not-recommended: no-op" or "Recommend: not now".
+ */
+const SAYS_NO = /(?:^|[.?!;]\s+|\*\*)\s*recommend(?:ed|ation)?\s*[:*]*\s*no\b(?![-\w])/i
+const NUMBERED = /^\s*(\d{1,2})[.)]\s+(.*)$/
+
+/**
+ * A batch's items and the lines of the move outside them. An item runs on over its indented lines; a line at the
+ * start of the line after the list (a `**Blocks:**` for the whole batch) is the move's, not the last item's.
+ */
+function batchParts(move: string): { items: BatchItem[]; outside: string } {
+  const items: BatchItem[] = []
+  const outside: string[] = []
+  let isOpen = false
+  for (const line of move.split(/\r?\n/)) {
+    const item = NUMBERED.exec(line)
+    if (item) {
+      items.push({ number: items.length + 1, text: item[2]!.trim(), yes: true })
+      isOpen = true
+    } else if (isOpen && /^\s+\S/.test(line)) items.at(-1)!.text += ` ${line.trim()}`
+    else {
+      isOpen = false
+      outside.push(line)
+    }
+  }
+
+  return { items: items.map(i => ({ ...i, yes: !SAYS_NO.test(i.text) })), outside: outside.join('\n') }
+}
 const KINDS: Record<string, Kind> = {
   batch: 'batch',
   'go-ahead': 'go-ahead',
@@ -161,11 +188,10 @@ export function describe(ask: Pick<Ask, 'move' | 'changed' | 'context' | 'topic'
 
   // A batch item keeps its own labelled lines ("**Recommend:** No."): they answer that item, not the batch.
   const isBatch = kind === 'batch'
-  const items = isBatch
-    ? moveChoice(ask.move).options.map(o => ({ number: o.number, text: o.text, yes: !SAYS_NO.test(o.text) }))
-    : []
-  const own = isBatch ? inContext.facts : all
-  const blocks = isBatch ? (inContext.facts.find(f => f.key === 'BLOCKS')?.value ?? '') : stated('BLOCKS')
+  const batch = isBatch ? batchParts(ask.move) : null
+  const own = batch ? [...labelled(batch.outside).facts, ...inContext.facts] : all
+  const items = batch?.items ?? []
+  const blocks = batch ? (own.find(f => f.key === 'BLOCKS')?.value ?? '') : stated('BLOCKS')
   const shown = [...(ask.changed ? [{ key: 'CHANGED', value: ask.changed }] : []), ...own]
     .filter(f => !STEERING.has(f.key) && f.value && !NOTHING.test(f.value))
     .sort((a, b) => rank(a.key) - rank(b.key))

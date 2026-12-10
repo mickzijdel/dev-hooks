@@ -108,8 +108,9 @@ drawn at full width under its label.
   messages for it in the plugin's store, one JSON file under your Claude Code config folder
   that every session reads. A session picks its messages up every 3 seconds. A message nobody
   picks up within 2 minutes is dropped and its ask put back, and the pane says "Not delivered".
-- **Briefs.** The store keeps the path of each session's brief, never its text. Every 15 seconds
-  at most, each session's copy reads the briefs of the sessions still running, from disk.
+- **Briefs.** The store keeps the path of each session's brief, never its text. Only a session
+  whose Asks pane is on screen reads them, from disk, at most every 15 seconds, and only the briefs of
+  the sessions still running.
 - **One model call per ask.** A Haiku call, on the session's own connection, writes a subject
   line of at most nine words from the ask, and estimates the minutes of agent work an answer
   starts, from the ask and the end of the reply it came from. The estimate is a guess that only

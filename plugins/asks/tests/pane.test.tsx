@@ -507,8 +507,20 @@ test('Coming up lists what each brief says comes next, soonest first, with the s
     store.set(key, value)
   }
   engine(on, store)
-  on('fs.read', (_, e) => ({ value: files[e.path] ?? '' }))
+  const read: string[] = []
+  on('fs.read', (_, e) => {
+    read.push(e.path)
+    return { value: files[e.path] ?? '' }
+  })
+  // A session whose Asks pane is not on screen reads no brief: every session polls, and each read is every file.
+  let shown = false
+  on('ui.panes', () => ({ value: [{ id: 'asks', title: 'Asks', isShown: shown, isFocused: false, isPlaced: true }] }))
   await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+  await turnEnds($, 'Still working.')
+  expect(read).toEqual([])
+  shown = true
+  await turnEnds($, 'Still working.')
+  expect(read.length).toBe(3)
   const ui = await $.ui.mount(PANE)
 
   expect(await ui.find({ type: 'Text', text: /^COMING UP FOR YOU$/ })).toBeTruthy()

@@ -210,13 +210,20 @@ async function refresh($: EngineInterface) {
   await update($, asks, was => (isSame(was, list) ? was : list))
   await update($, sessions, was => (isSame(was, here) ? was : here))
   await update($, pending, was => (isSame(was, unread) ? was : unread))
-  // A clock behind the last read (a test's, or a changed system time) reads again too.
-  if (now - briefsReadAt >= BRIEF_MS || now < briefsReadAt) {
+  // Briefs are read only by a session whose pane is on screen: every session polls, and each read is every session's
+  // file. A clock behind the last read (a test's, or a changed system time) reads again too.
+  if ((now - briefsReadAt >= BRIEF_MS || now < briefsReadAt) && (await isPaneShown($))) {
     briefsReadAt = now
     const live = here.filter(s => now - s.at < (s.state === 'running' ? STUCK_MS : QUIET_MS))
     const found = await briefs($, live, list)
     await update($, coming, was => (isSame(was, found) ? was : found))
   }
+}
+
+/** Whether this session's Asks pane is the one its surface shows now. */
+async function isPaneShown($: EngineInterface): Promise<boolean> {
+  const panes = await $.ui.panes().catch(() => [])
+  return panes.some(p => p.id === PANE && p.isShown)
 }
 
 /**
@@ -569,7 +576,7 @@ export const register: Register = on => {
         return (
           <Box flexDirection="column" gap={1}>
             {d.items.map(item => (
-              <Box flexDirection="row" gap={1} alignItems="flex-start">
+              <Box key={`row-${ask.session}-${item.number}`} flexDirection="row" gap={1} alignItems="flex-start">
                 <Button
                   key={`item-${ask.session}-${item.number}`}
                   variant={says(item) ? 'primary' : 'secondary'}
@@ -934,9 +941,9 @@ export const register: Register = on => {
         </Text>
         {upcoming.map(c =>
           c.items.length === 0 ? (
-            hint([c.label, stepOf(c), 'nothing coming up'].filter(Boolean).join(' · '))
+            <Box key={`coming-${c.session}`}>{hint([c.label, stepOf(c), 'nothing coming up'].filter(Boolean).join(' · '))}</Box>
           ) : (
-            <Box flexDirection="column">
+            <Box key={`coming-${c.session}`} flexDirection="column">
               <Box flexDirection="row" gap={1} alignItems="center">
                 {sessionLink(c)}
                 {c.step && (
@@ -945,8 +952,8 @@ export const register: Register = on => {
                   </Text>
                 )}
               </Box>
-              {c.items.map(i => (
-                <Box flexDirection="row" gap={1} alignItems="flex-start">
+              {c.items.map((i, n) => (
+                <Box key={`coming-${c.session}-${n}`} flexDirection="row" gap={1} alignItems="flex-start">
                   <Box width={10} flexShrink={0}>
                     <Text size="footnote" weight="semibold" {...(whenRank(i.when) === 0 ? { color: CORAL } : {})}>
                       {i.when}

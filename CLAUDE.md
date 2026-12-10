@@ -264,7 +264,8 @@ session-status pane, which reads the same end report for one session, except a c
   Input is open (`mode` other than `view`) no Button gets a `hotkey`.
 - "Coming up for you": each session's copy records the brief file it writes (Write or Edit on
   an `isStatusFile` path) as `brief:<session>` in `$.store`, the path only. `refresh` reads the
-  live sessions' briefs from disk at most every `BRIEF_MS` into the `coming` atom, ordered by
+  live sessions' briefs from disk at most every `BRIEF_MS`, and only while `$.ui.panes()` says
+  this session's Asks pane is shown (every session polls), into the `coming` atom, ordered by
   `comingOrder`. A batch of asks (a first sentence naming "N asks", then a numbered list) is
   kind `batch`: the yes or no picks live in the `picks` atom, keyed by the ask's session and
   time, flips go through `isRead`, and Send goes through `answer`.

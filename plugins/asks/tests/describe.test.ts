@@ -139,6 +139,16 @@ test('a batch of asks is one memo, each item answered yes unless the session rec
   ])
   // An item's own labels answer that item: none becomes the batch's recommendation or a fact row.
   expect([d.recommend, d.body, d.facts.map(f => f.key)]).toEqual(['', '', ['UNDO']])
+  // A label at the start of the line after the list is the whole batch's, not the last item's.
+  const after = describe(ask('3 asks; yes to all clears them.\n1. Merge?\n   **Recommend:** No.\n2. Tag?\n**Blocks:** release'))
+  expect(after.items).toEqual([
+    { number: 1, text: 'Merge? **Recommend:** No.', yes: false },
+    { number: 2, text: 'Tag?', yes: true },
+  ])
+  expect(after.blocks).toBe('release')
+  // Only a Recommend line or sentence says no.
+  const words = describe(ask('Two asks.\n1. Drop the cache? Not-recommended: no-op otherwise.\n2. Ship? Recommend: not now.'))
+  expect(words.items.map(i => i.yes)).toEqual([true, true])
   expect(describe(ask('2 asks.\n1. A?\n2. B?')).kind).toBe('batch')
   // A list of steps, or one ask, is no batch.
   expect(describe(ask('Run these steps.\n1. A\n2. B')).kind).not.toBe('batch')
