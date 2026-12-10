@@ -135,11 +135,9 @@ export const findBrief = (texts: string[]): Brief | null => {
   return null
 }
 
-// The session's status file: the living brief a session rewrites as its state changes, kept in
-// its scratchpad as brief*.md or in a repo's .claude/briefs/.
-const STATUS_FILE = /\/(?:scratchpad\/brief[^/]*|\.claude\/briefs\/[^/]+)\.md$/
-
-export const isStatusFile = (path: string): boolean => STATUS_FILE.test(path)
+// The session's status file: the living brief a session rewrites as its state changes. Its
+// format lives in brief.ts, which the asks plugin shares.
+export { isStatusFile } from './brief'
 
 // Markdown refuses a control character other than tab and newline, and the engine then skips the
 // whole pane: a status file or a report can carry one (colour codes pasted from a terminal).

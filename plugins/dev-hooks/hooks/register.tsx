@@ -76,6 +76,7 @@ import {
   sinceLabel,
   typedFrom,
 } from './status-pane'
+import { PATH_HEADING, parsePath, position, withoutSection, type Step } from './brief'
 
 const isShown = { plugin: 'dev-hooks', key: 'contextBarShown' } as const
 const snapshot = { plugin: 'dev-hooks', key: 'contextBarSnapshot' } as const
@@ -1155,6 +1156,10 @@ export const register: Register = on => {
     const v = paneView(s, ciBackground(), now, summarizing)
     // Read on every draw: the session rewrites the file between reports.
     const statusText = s.statusFile ? ((await $.fs.read(s.statusFile).catch(() => '')) ?? '').trim() : ''
+    // The brief's Path is drawn as a rail; the rest of the file stays as written. A brief with no
+    // Path (or none in the trial's format) is drawn whole, as before.
+    const path = statusText ? parsePath(statusText) : null
+    const restText = path ? withoutSection(statusText, PATH_HEADING) : statusText
     // Report text is drawn whole, as the markdown the reply wrote; a coloured row is a Text, so it
     // gets the plain words.
     const section = (title: string, markdown: string, dim = false) => (
@@ -1165,6 +1170,26 @@ export const register: Register = on => {
     )
     // One row is drawn as written: it may hold a list or a table of its own.
     const bullets = (rows: string[]) => (rows.length === 1 ? (rows[0] ?? '') : rows.map(row => `- ${row}`).join('\n'))
+    // Done steps fade, the current one stands out, and the person's own steps are marked in
+    // magenta: they are what the rail is for. A wait carries its rough time.
+    const pathRail = (steps: Step[]) => {
+      const { at, of } = position(steps)
+      const row = (step: Step, i: number) => {
+        const mark = step.state === 'done' ? '✓' : step.state === 'now' ? '●' : '○'
+        const who = step.owner === 'mick' ? 'you · ' : step.owner === 'wait' ? 'wait · ' : ''
+        const text = `${mark} ${who}${plain(step.text)}${step.when ? ` (${step.when})` : ''}`
+        if (step.state === 'done') return <Text key={`step-${i}`} dimColor>{text}</Text>
+        if (step.owner === 'mick') return <Text key={`step-${i}`} color="magenta" bold>{text}</Text>
+        if (step.owner === 'wait') return <Text key={`step-${i}`} color="yellow" bold={step.state === 'now'}>{text}</Text>
+        return step.state === 'now' ? <Text key={`step-${i}`} color="blue" bold>{text}</Text> : <Text key={`step-${i}`}>{text}</Text>
+      }
+      return (
+        <Box flexDirection="column" marginTop={1}>
+          <Text dimColor>{`Path · step ${at} of ${of}`}</Text>
+          {steps.map(row)}
+        </Box>
+      )
+    }
     const moves =
       v.yourMove.length === 0
         ? 'nothing'
@@ -1211,7 +1236,8 @@ export const register: Register = on => {
           ]
         : []),
       ...(v.notChecked.length > 0 ? [section('Not checked', bullets(v.notChecked), true)] : []),
-      ...(statusText ? [section(`Status file · ${s.statusFile?.split('/').at(-1)}`, statusText)] : []),
+      ...(path ? [pathRail(path)] : []),
+      ...(restText ? [section(`Status file · ${s.statusFile?.split('/').at(-1)}`, restText)] : []),
       <Box marginTop={1}>
         <Text dimColor>{`${v.turnCount} turn${v.turnCount === 1 ? '' : 's'} · session ${sinceLabel(s.startedAt, now)}`}</Text>
       </Box>,

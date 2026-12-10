@@ -17,6 +17,7 @@ import {
   typedFrom,
 } from '../hooks/status-pane'
 import type { BackgroundItem, EndReport, StatusPaneState, TurnRecord } from '../hooks/status-pane'
+import { PATH_HEADING, parseComingUp, parsePath, position, UNREAD_TIME, whenRank, withoutSection } from '../hooks/brief'
 
 const empty = { doneWhen: [], changed: [], notChecked: [], yourMove: [] }
 
@@ -371,4 +372,70 @@ test('isStatusFile takes a brief in a scratchpad or in .claude/briefs, and no ot
       '/r/.claude/briefs/asks-ui.txt',
     ].map(isStatusFile),
   ).toEqual([true, true, true, false, false, false])
+})
+
+// ── The brief's Path and Coming up for Mick (hooks/brief.ts) ──────────────────────────────
+const BRIEF = [
+  '# Brief: awareness',
+  '',
+  '## Goal',
+  'See where each session is.',
+  '',
+  '## Path',
+  '- done: measure the check-ins',
+  '- **now**: build the rail',
+  '- next, wait: CI on the PR (~20 min)',
+  '- next, Mick: push main (~today)',
+  '- Mick: read the cloud list',
+  '- a note with no state',
+  '',
+  '## Coming up for Mick',
+  '- ~1h: review the diff — after the reviewer subagent ends',
+  '- tomorrow: test the pane on the laptop',
+  '- read the list when research ends',
+  '',
+  '## Links',
+  '- none',
+].join('\n')
+
+test('the Path gives each step its state, owner and rough time; lines with no state are left out', async () => {
+  expect(parsePath(BRIEF)).toEqual([
+    { state: 'done', owner: 'claude', text: 'measure the check-ins' },
+    { state: 'now', owner: 'claude', text: 'build the rail' },
+    { state: 'next', owner: 'wait', text: 'CI on the PR', when: '~20 min' },
+    { state: 'next', owner: 'mick', text: 'push main', when: '~today' },
+    { state: 'next', owner: 'mick', text: 'read the cloud list' },
+  ])
+  expect(parsePath('# Brief\n## Goal\nx')).toBe(null)
+  expect(parsePath('## Path\n- measure things\n- build things')).toBe(null)
+})
+
+test('the position is the step marked now, else the first not done', async () => {
+  const steps = parsePath(BRIEF) ?? []
+  expect(position(steps)).toEqual({ at: 2, of: 5 })
+  expect(position(steps.map(s => (s.state === 'now' ? { ...s, state: 'done' as const } : s)))).toEqual({ at: 3, of: 5 })
+  expect(position(steps.map(s => ({ ...s, state: 'done' as const })))).toEqual({ at: 5, of: 5 })
+})
+
+test('Coming up for Mick gives each item its time, what and trigger; "none" gives an empty list', async () => {
+  expect(parseComingUp(BRIEF)).toEqual([
+    { when: '~1h', what: 'review the diff', trigger: 'after the reviewer subagent ends' },
+    { when: 'tomorrow', what: 'test the pane on the laptop' },
+    { when: 'some time', what: 'read the list when research ends' },
+  ])
+  expect(parseComingUp('## Coming up for Mick\n- none\n')).toEqual([])
+  expect(parseComingUp('## Path\n- now: x')).toBe(null)
+})
+
+test('a rough time sorts as minutes from now; one the sort cannot read goes last', async () => {
+  expect(['now', '~20 min', '~1h', 'in 2 hours', 'later today', 'tomorrow', 'next week', 'after the deploy'].map(whenRank)).toEqual([
+    0, 20, 60, 120, 480, 1440, 10080, UNREAD_TIME,
+  ])
+})
+
+test('the rest of the brief keeps every section but the Path', async () => {
+  const rest = withoutSection(BRIEF, PATH_HEADING)
+  expect(rest).toContain('## Goal')
+  expect(rest).toContain('## Coming up for Mick')
+  expect(rest).not.toContain('build the rail')
 })
