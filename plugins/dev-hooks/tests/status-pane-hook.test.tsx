@@ -511,6 +511,49 @@ test('the pane draws the status file whole, as it is on disk now', async ($, on)
   await ui.unmount()
 })
 
+test("a brief's Path is drawn as a rail, the person's steps marked, and the rest of the file below it", async ($, on) => {
+  world(on, { pane: shaped(base({ statusFile: BRIEF_PATH })) })
+  const brief = [
+    '# Brief',
+    '## Path',
+    '- done: measure',
+    '- now: build the rail',
+    '- next, wait: CI (~20 min)',
+    '- next, Mick: push main (~today)',
+    '- an aside the format does not name',
+    '## Not checked',
+    '- the terminal surface',
+  ].join('\n')
+  on('fs.read', () => ({ value: brief }))
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await ui.find({ type: 'Text', text: /^Path/ }))?.text).toBe('Path · step 2 of 4')
+  const step = async (text: RegExp) => (await ui.find({ type: 'Text', text }))?.props
+  expect((await step(/measure/))?.dimColor).toBe(true)
+  expect([(await step(/build the rail/))?.color, (await step(/build the rail/))?.bold]).toEqual(['blue', true])
+  expect((await ui.find({ type: 'Text', text: /CI/ }))?.text).toBe('○ wait · CI (~20 min)')
+  expect((await ui.find({ type: 'Text', text: /push main/ }))?.text).toBe('○ you · push main (~today)')
+  expect((await step(/push main/))?.color).toBe('magenta')
+  // A Path line the rail can't read is drawn as written: the file below leaves the whole section out.
+  expect((await ui.find({ type: 'Text', text: /an aside/ }))?.text).toBe('  an aside the format does not name')
+  // The rest of the brief, without the Path section the rail already shows.
+  expect((await ui.findAll({ type: 'Markdown' })).map(m => m.props.text)).toEqual([
+    'nothing',
+    '# Brief\n## Not checked\n- the terminal surface',
+  ])
+  await ui.unmount()
+})
+
+test('a brief with no Path is drawn whole, with no rail', async ($, on) => {
+  world(on, { pane: shaped(base({ statusFile: BRIEF_PATH })) })
+  on('fs.read', () => ({ value: '# Brief\n## Path\n- measure things\n' }))
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect(await ui.find({ type: 'Text', text: /^Path ·/ })).toBeUndefined()
+  expect((await ui.findAll({ type: 'Markdown' })).map(m => m.props.text)).toEqual(['nothing', '# Brief\n## Path\n- measure things'])
+  await ui.unmount()
+})
+
 test('a status file that is gone draws no section', async ($, on) => {
   world(on, { pane: shaped(base({ statusFile: BRIEF_PATH })) })
   on('fs.read', () => {

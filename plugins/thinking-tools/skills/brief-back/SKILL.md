@@ -33,6 +33,7 @@ Not doing: <adjacent work you're leaving out, and any result they'd hate even if
 Depth: <Quick | Solid | Deep>, what that means here, and where you'll stop to check in
 Done when: <an end state the person can check in under a minute>
 Need from you: <blocking questions with your recommended answers, or a check-in you want> or "nothing"
+Touchpoints: <each later time you will need the person: what, its trigger, roughly when> or "none"; then what could add one
 Assuming: <defaults you will proceed on; they correct you if wrong>
 Risk: <code tasks only> migration: <yes | no> · size: <your estimate, as ~N files, ~M lines>
 ```
@@ -40,6 +41,13 @@ Risk: <code tasks only> migration: <yes | no> · size: <your estimate, as ~N fil
 Then start work in the same reply, unless a "Need from you" item truly blocks. Always include
 Need from you, even as "nothing": knowing nothing is needed is the point. Drop Not doing or
 Assuming when empty.
+
+**Touchpoints** forecasts the rest of the task from the person's side, so they can plan around
+it: every approval, test, sign-in or review you will need after this reply, as `<what> —
+<trigger>, ~<when>` ("merge approval — after CI is green, ~1h"), or "none". End it with what
+could add one ("a failing migration would need your go-ahead"). Need from you is what blocks now;
+Touchpoints is what comes later. When the session keeps a living brief, this list seeds its
+Coming up section. Keep it when it says "none": that is the news.
 
 **Risk** is for a task that changes code; drop it otherwise. It puts the two late surprises at
 the start, where a change of approach is still free. "migration: yes" covers any database
@@ -155,13 +163,15 @@ Depth: Solid. Vendor pricing and docs for each option, one comparison doc; I'll 
 Done when: a doc ranking 3–4 CRMs against the team's needs, with monthly cost, the integrations
   that matter, and a recommendation.
 Need from you: nothing.
+Touchpoints: none until the doc is done (~2h); a vendor that only quotes on a sales call would
+  add one.
 Assuming: ~20 users with few paid seats; budget not a hard cap; the current mailing tool stays.
 ```
 
 ## Don'ts
 
 - Don't ask questions instead of starting when nothing blocks.
-- Don't let the contract run past its seven lines; it is a header, not a plan.
+- Don't let the contract run past its eight lines; it is a header, not a plan.
 - Don't default to Deep. Don't treat "thorough" as "longer".
 - Don't end with "let me know if you want more"; end with the end report.
 

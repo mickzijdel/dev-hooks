@@ -59,11 +59,16 @@ The session's reply decides the shape of the memo:
 |----------|------|-----------------|
 | A yes-or-no question (`…?` that does not open with which, what, how… or offer "A or B"), or a `**Recommend:**` of yes or no | GO-AHEAD | `y` Yes, `n` No |
 | A numbered list with a recommendation or a word such as "choose" | CHOOSE | `1`–`9` |
+| A batch: a first sentence that names it ("Three asks; yes to all clears them.") and a numbered list, one ask per item | ASKS | `1`–`9` flip an item between Yes and No, `s` Send, `a` Yes to all |
 | A command in backticks to run | DO | `c` copy, `d` Done |
 | A pull request link, or a `**Review:**` line | REVIEW | `o` open, `e` Seen |
 | Anything else | ANSWER | `r` answer in words, `e` Seen |
 
-`**Kind:**` (go-ahead, choose, do, review, reply) overrides the guess. Write an option as
+Each ask of a batch starts at the session's recommendation: Yes, or No when the item says
+"recommend no" (`**Recommend:** No.` on its own line counts too). Send answers them all at once
+as `1. Yes 2. No 3. Yes`; an item's own labelled lines stay with that item.
+
+`**Kind:**` (go-ahead, choose, do, review, reply, batch) overrides the guess. Write an option as
 `label — consequence` and the pane shows the consequence under the label. `**Blocks:**` is
 drawn in coral, and sorts the ask first until its estimate arrives; `**Risk:**`, `**Undo:**`, `**Changed:**`,
 `**Not checked:**` and any other labelled line become fact rows under the answers; a long fact is
@@ -86,6 +91,13 @@ drawn at full width under its label.
   session's next ask replaces it.
 - **A receipt.** After an answer the pane shows what was sent and the stated way to undo it,
   then moves to the next ask.
+- **Coming up for you.** Under the asks, every live session whose brief file has a `## Path` or a
+  `## Coming up for Mick` section gets a block: its name, the step it is on ("step 3 of 5"), and
+  each item it expects to need you for, soonest first (`now` in coral, then rough times such as
+  `~2h` or `tomorrow`, then times it cannot read). A session with nothing coming up is one muted
+  line. The brief is the file a session last wrote with Write or Edit as `brief*.md` in its
+  scratchpad or any `.md` in a repo's `.claude/briefs/`, the same rule the dev-hooks session-status
+  pane uses. Its items are written `- <when>: <what> — <trigger>`, or `- none`.
 
 ## What it runs, sends and stores
 
@@ -96,6 +108,9 @@ drawn at full width under its label.
   messages for it in the plugin's store, one JSON file under your Claude Code config folder
   that every session reads. A session picks its messages up every 3 seconds. A message nobody
   picks up within 2 minutes is dropped and its ask put back, and the pane says "Not delivered".
+- **Briefs.** The store keeps the path of each session's brief, never its text. Only a session
+  whose Asks pane is on screen reads them, from disk, at most every 15 seconds, and only the briefs of
+  the sessions still running.
 - **One model call per ask.** A Haiku call, on the session's own connection, writes a subject
   line of at most nine words from the ask, and estimates the minutes of agent work an answer
   starts, from the ask and the end of the reply it came from. The estimate is a guess that only

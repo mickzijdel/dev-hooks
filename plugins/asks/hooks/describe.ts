@@ -1,10 +1,14 @@
-import type { Ask } from '../types'
+import type { Ask, Coming } from '../types'
+import { whenRank } from './brief'
 import { moveChoice } from './parse'
 
 /** What the person must do for an ask, which picks the memo's shape and its colour. */
-export type Kind = 'go-ahead' | 'choose' | 'do' | 'review' | 'reply'
+export type Kind = 'go-ahead' | 'choose' | 'do' | 'review' | 'reply' | 'batch'
 
 export type Option = { number: number; label: string; consequence: string }
+
+/** One ask of a batch, and the answer the session recommends for it: `no` only when it says so. */
+export type BatchItem = { number: number; text: string; yes: boolean }
 
 /** One labelled line of the reply, as `**Risk:** shared with the data team`: key `RISK`, value `shared with the data team`. */
 export type Fact = { key: string; value: string }
@@ -24,6 +28,8 @@ export type Described = {
   options: Option[]
   /** The option numbers the session recommends. */
   recommended: number[]
+  /** The asks of a batch, each answered yes or no on its own. */
+  items: BatchItem[]
   /** The command of a task only the person can do. */
   command: string
   /** The link of finished work to review. */
@@ -52,7 +58,39 @@ const LONG_QUESTION = 100
 /** Labels that steer the memo and are not shown as fact rows. */
 const STEERING = new Set(['YOUR MOVE', 'KIND', 'RECOMMEND', 'BLOCKS', 'PR', 'REVIEW'])
 const FACT_ORDER = ['RISK', 'UNDO', 'DOES', 'CHANGED', 'NOT CHECKED']
+/** The sentence that names a batch of asks: "Three asks; yes to all clears them." */
+const BATCH = /^\s*(?:\d{1,2}|two|three|four|five|six|seven|eight|nine|ten|several)\s+asks\b/i
+/**
+ * An item's own recommendation of no, as a Recommend line or sentence: "**Recommend:** No.", "Merge? Recommend no.",
+ * "Recommendation: no". Not "Not-recommended: no-op" or "Recommend: not now".
+ */
+const SAYS_NO = /(?:^|[.?!;]\s+|\*\*)\s*recommend(?:ed|ation)?\s*[:*]*\s*no\b(?![-\w])/i
+const NUMBERED = /^\s*(\d{1,2})[.)]\s+(.*)$/
+
+/**
+ * A batch's items and the lines of the move outside them. An item runs on over its indented lines; a line at the
+ * start of the line after the list (a `**Blocks:**` for the whole batch) is the move's, not the last item's.
+ */
+function batchParts(move: string): { items: BatchItem[]; outside: string } {
+  const items: BatchItem[] = []
+  const outside: string[] = []
+  let isOpen = false
+  for (const line of move.split(/\r?\n/)) {
+    const item = NUMBERED.exec(line)
+    if (item) {
+      items.push({ number: items.length + 1, text: item[2]!.trim(), yes: true })
+      isOpen = true
+    } else if (isOpen && /^\s+\S/.test(line)) items.at(-1)!.text += ` ${line.trim()}`
+    else {
+      isOpen = false
+      outside.push(line)
+    }
+  }
+
+  return { items: items.map(i => ({ ...i, yes: !SAYS_NO.test(i.text) })), outside: outside.join('\n') }
+}
 const KINDS: Record<string, Kind> = {
+  batch: 'batch',
   'go-ahead': 'go-ahead',
   approve: 'go-ahead',
   decide: 'go-ahead',
@@ -127,7 +165,9 @@ export function describe(ask: Pick<Ask, 'move' | 'changed' | 'context' | 'topic'
     options.length >= 2 && (choice.recommended.length > 0 || /\?\s*$/.test(choice.intro) || CHOOSES.test(choice.intro))
   const kind: Kind =
     named ??
-    (isChoice
+    (options.length >= 2 && BATCH.test(first)
+      ? 'batch'
+      : isChoice
       ? 'choose'
       : stated('REVIEW')
         ? 'review'
@@ -143,11 +183,16 @@ export function describe(ask: Pick<Ask, 'move' | 'changed' | 'context' | 'topic'
                 ? 'go-ahead'
                 : 'reply')
   // A list that is not drawn as options stays in the text, so nothing the session wrote goes unseen.
-  const steps = kind === 'choose' ? [] : choice.options.map(o => `${o.number}. ${o.text}`)
+  const steps = kind === 'choose' || kind === 'batch' ? [] : choice.options.map(o => `${o.number}. ${o.text}`)
   const body = [isLong ? intro : intro.slice(first.length).trim(), ...steps].filter(Boolean).join('\n')
 
-  const blocks = stated('BLOCKS')
-  const shown = [...(ask.changed ? [{ key: 'CHANGED', value: ask.changed }] : []), ...all]
+  // A batch item keeps its own labelled lines ("**Recommend:** No."): they answer that item, not the batch.
+  const isBatch = kind === 'batch'
+  const batch = isBatch ? batchParts(ask.move) : null
+  const own = batch ? [...labelled(batch.outside).facts, ...inContext.facts] : all
+  const items = batch?.items ?? []
+  const blocks = batch ? (own.find(f => f.key === 'BLOCKS')?.value ?? '') : stated('BLOCKS')
+  const shown = [...(ask.changed ? [{ key: 'CHANGED', value: ask.changed }] : []), ...own]
     .filter(f => !STEERING.has(f.key) && f.value && !NOTHING.test(f.value))
     .sort((a, b) => rank(a.key) - rank(b.key))
 
@@ -155,9 +200,10 @@ export function describe(ask: Pick<Ask, 'move' | 'changed' | 'context' | 'topic'
     kind,
     question,
     body,
-    recommend,
+    recommend: isBatch ? '' : recommend,
     options: kind === 'choose' ? options : [],
     recommended: choice.recommended,
+    items,
     command: kind === 'do' ? command : '',
     url,
     blocks: NOTHING.test(blocks) ? '' : blocks,
@@ -179,6 +225,16 @@ export function inOrder<A extends Pick<Ask, 'move' | 'changed' | 'context' | 'at
   const work = (a: A) => a.work ?? (describe(a).blocks ? Infinity : 0)
   // Infinity - Infinity is NaN, which falls through to the oldest.
   return [...asks].sort((a, b) => work(b) - work(a) || a.at - b.at)
+}
+
+/**
+ * Sessions in the order the person will be needed: the soonest item first ("now", then rough times, then times the
+ * sort cannot read), and the sessions with nothing coming up last, by name.
+ */
+export function comingOrder<C extends Pick<Coming, 'label' | 'items'>>(list: readonly C[]): C[] {
+  const soonest = (c: C) => (c.items.length === 0 ? Infinity : Math.min(...c.items.map(i => whenRank(i.when))))
+  // Infinity - Infinity is NaN, which falls through to the name.
+  return [...list].sort((a, b) => soonest(a) - soonest(b) || a.label.localeCompare(b.label))
 }
 
 /** A length of time in the fewest words: "now", "12 min", "2 h 10 min", "3 d"; `short` gives "12m", "2h", "3d". */

@@ -62,7 +62,12 @@ lives in the dev-hooks mod.
   7. **Status file** (added 2026-11-18): the living brief the session last wrote with Write or
      Edit (`brief*.md` in its scratchpad, or `.claude/briefs/*.md`), read from disk on each draw
      and shown whole. Messages can then stay short: Status, Assumed and Not checked live in the
-     file, and the pane is where they are read.
+     file, and the pane is where they are read. Since 2026-12-10, a brief with a `## Path`
+     section in the trial's format (`- done|now|next[, Mick|wait]: step (~when)`, parsed by
+     `hooks/brief.ts`) gets that section drawn as a **path rail** above the file: `Path · step
+     N of M`, done steps dim with a check, the current step bold, the person's steps magenta and
+     marked "you", waits yellow with their rough time. The rest of the file follows without the
+     Path section. A brief without a Path in that format is drawn whole, as before.
   8. A dim footer: turns so far and session length.
 - The title row carries the time of the last update, so a stale pane is visible.
 - **Summarize this turn** button, only in the no-end-report state. One press asks a model for the

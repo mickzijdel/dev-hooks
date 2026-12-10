@@ -219,7 +219,11 @@ Report values keep their markdown and are drawn whole with `Markdown`; rules and
 rows read them through `plain`. It stores a line of each answer (`answerFacts`), never the answer: the
 value is read and written on every tool call. A Write or Edit of a status file (`isStatusFile`:
 `brief*.md` in a scratchpad, or `.claude/briefs/*.md`) stores its path as `statusFile`, and the
-pane reads that file from disk on every draw and shows it whole. Rules learned building it:
+pane reads that file from disk on every draw and shows it whole; a `## Path` section in the
+trial's format is drawn as a step rail instead, above the rest of the file. The brief format
+(which file is a brief, its Path and Coming up sections, rough-time ranks) is `hooks/brief.ts`,
+pure and import-free, and the asks plugin ships a byte-identical copy, pinned by
+`test_asks_reads_briefs_as_the_status_pane_does`: edit both together. Rules learned building it:
 the engine skips a render hook whose tree holds a `Button` without `onPress`; pane tests mount on
 `terminal` and `vscode` and answer `state.get` with a reader (one `on` per event); the mod runtime
 has no `setTimeout` in its types, and `ui.press` awaits a handler that returns its promise. Its
@@ -234,7 +238,8 @@ every local session is waiting on the person for. Each session's copy parses its
 the memo's kind, question, options and fact rows from it by plain code; both are pure and
 unit-tested directly, and `$` stays in `register.tsx`. Its tests are `plugins/asks/tests/`,
 run by `tests/test_mods.py`. It installs without dev-hooks, so it shares no code with the
-session-status pane, which reads the same end report for one session. Rules learned building it:
+session-status pane, which reads the same end report for one session, except a copy of
+`hooks/brief.ts` pinned byte-identical. Rules learned building it:
 - The pane opens unasked at `session.start` and `session.attach` on a docking surface
   (`openPaneUnasked`, without the focus; `ASKS_PANE=false` switches that off), the same rule as the
   session-status pane's (`DEV_HOOKS_STATUS_PANE=false` switches that one off).
@@ -266,6 +271,13 @@ session-status pane, which reads the same end report for one session. Rules lear
 - The desktop draws each Button's `hotkey` as a chip beside the label, so labels carry no key;
   a Box one cell high is a thick bar there, so the pane uses no separator Boxes. While an
   Input is open (`mode` other than `view`) no Button gets a `hotkey`.
+- "Coming up for you": each session's copy records the brief file it writes (Write or Edit on
+  an `isStatusFile` path) as `brief:<session>` in `$.store`, the path only. `refresh` reads the
+  live sessions' briefs from disk at most every `BRIEF_MS`, and only while `$.ui.panes()` says
+  this session's Asks pane is shown (every session polls), into the `coming` atom, ordered by
+  `comingOrder`. A batch of asks (a first sentence naming "N asks", then a numbered list) is
+  kind `batch`: the yes or no picks live in the `picks` atom, keyed by the ask's session and
+  time, flips go through `isRead`, and Send goes through `answer`.
 - A hot reload runs new code only from the next turn: a reply's ask is recorded by the code
   that was loaded when the turn ended, so a parser change shows one reply late.
 
