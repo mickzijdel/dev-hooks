@@ -1175,6 +1175,8 @@ export const register: Register = on => {
     const pathRail = (steps: Step[]) => {
       const { at, of } = position(steps)
       const row = (step: Step, i: number) => {
+        // A line the format doesn't name is shown as written, so dropping the section from the file loses nothing.
+        if (step.state === 'note') return <Text key={`step-${i}`}>{`  ${plain(step.text)}`}</Text>
         const mark = step.state === 'done' ? '✓' : step.state === 'now' ? '●' : '○'
         const who = step.owner === 'mick' ? 'you · ' : step.owner === 'wait' ? 'wait · ' : ''
         const text = `${mark} ${who}${plain(step.text)}${step.when ? ` (${step.when})` : ''}`

@@ -520,6 +520,7 @@ test("a brief's Path is drawn as a rail, the person's steps marked, and the rest
     '- now: build the rail',
     '- next, wait: CI (~20 min)',
     '- next, Mick: push main (~today)',
+    '- an aside the format does not name',
     '## Not checked',
     '- the terminal surface',
   ].join('\n')
@@ -533,6 +534,8 @@ test("a brief's Path is drawn as a rail, the person's steps marked, and the rest
   expect((await ui.find({ type: 'Text', text: /CI/ }))?.text).toBe('○ wait · CI (~20 min)')
   expect((await ui.find({ type: 'Text', text: /push main/ }))?.text).toBe('○ you · push main (~today)')
   expect((await step(/push main/))?.color).toBe('magenta')
+  // A Path line the rail can't read is drawn as written: the file below leaves the whole section out.
+  expect((await ui.find({ type: 'Text', text: /an aside/ }))?.text).toBe('  an aside the format does not name')
   // The rest of the brief, without the Path section the rail already shows.
   expect((await ui.findAll({ type: 'Markdown' })).map(m => m.props.text)).toEqual([
     'nothing',
