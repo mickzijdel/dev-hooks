@@ -167,7 +167,16 @@ outside the dispatch (a timer's closure keeps using the hook's `$`). Elapsed tim
 `$.clock.now()`, not `Date.now()`, so `mock.clock` drives it in tests. The outcome reaches Claude
 two ways, both verified live: `$.session.append` (a user-role note, read at the running turn's
 next request, starting no turn) for a pass, and `$.prompt.submit` (queued until idle, then a turn
-of its own, even under `claude -p`) for a failure. With the desktop app's Auto-fix on, a
+of its own, even under `claude -p`) for a failure. A failure note leads with the failed runs
+(named in its head line), the rest under "Other runs". Each report is first checked against
+`ciReported` in `$.state` (`repo@sha` → `reportKey`: the verdict, plus the failed workflows for a
+failure), so a watch restarted on a commit this session already reported (a re-push, a push to
+another branch) stays silent unless the verdict changed; the record is written only after the
+report was delivered, capped at `REPORTED_KEEP` commits. `gitDir` walks the command's simple
+commands outside quotes (`shellCommands`), applying each `cd` before the git subcommand, scoped
+to its subshell, then `-C`: a quiet push falls back to HEAD of that directory, and the old
+one-line `cd` regex, blind past a multi-line commit message, once made it watch the session's
+own repo. With the desktop app's Auto-fix on, a
 failure on a commit that heads an open PR goes the append way first, since Auto-fix starts that
 turn itself: the `prompt.submit` hook records in `$.state` (`autoFixSeen`) what each
 `<ci-monitor-event>` opens with (`autoFixEvent`: the `owner/repo#N` it reports on, or `*` for

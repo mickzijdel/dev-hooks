@@ -93,6 +93,8 @@ declare module 'claude-code' {
       emailsAllowedTo: Record<string, string[]>
       // What the desktop app's Auto-fix events said, by when (ms): `owner/repo#N`, or `*`.
       autoFixSeen: Record<string, number>
+      // What the CI watch last reported per `owner/repo@sha` (reportKey in ci-watch.ts).
+      ciReported: Record<string, string>
       statusPane: Shaped<StatusPaneState>
     }
   }

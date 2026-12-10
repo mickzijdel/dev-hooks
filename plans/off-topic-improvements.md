@@ -268,3 +268,8 @@ Noticed 2026-10-28 while provisioning a BlackLightning worktree:
   after ask/tell ("tell Ruff to ignore it"). It blocks "Want me to commit this?" and asks about
   Asana tasks, which name no one-way word. Replayed over 1,487 turn-ending messages in 200
   transcripts it fires on 62 (4.2%); read a sample before tuning.
+- **guard-dialog.test.tsx flakes under load** (2026-12-09). During a full `uv run pytest`
+  (and while other sessions ran tests), `claude plugin test plugins/dev-hooks` failed 3 times
+  with "(fail) the file ran to its end: a rejection nothing handled: no implementation for
+  tool.call" at the end of guard-dialog.test.tsx; 11 quiet reruns passed. Likely a guard
+  dialog timer that outlives its test. shfmt also flags `hooks/scripts/verify-work.sh` on main.

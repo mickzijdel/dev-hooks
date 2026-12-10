@@ -23,6 +23,32 @@ and different fixes. The commands for each step are in the stack file.
    file's share: compare the longest file with the parallel wall time.
 5. **Cheap global settings**, read, not run: the stack file's list.
 
+## When CI got slow
+
+When the complaint is "the CI test job got slow", CI's own history answers faster than local
+runs, and it is the time people wait for.
+
+1. **Per day, not one median.** `bash $SKILL/scripts/ci_timing.sh -n 300 "<workflow name>"`
+   prints p50 and p90 per day and event for the whole run, each job and each step that takes
+   10 s or more (`-s`). It reads one run's jobs per API call, at most `-k` runs per day and
+   event (default 5), and stops before it would use half of the hour's rate limit, which every
+   session on the same token shares. Measured: a 14-day median hid a test job that had
+   doubled in the last week. Read the event column too: a merge-queue or nightly run may do
+   more than a push run.
+2. **Per file, against an old run.** Take each file's time (and each test's, where the runner
+   prints it) from the log of a green run before the slowdown and one after, and diff them.
+   The growth splits by cause: new tests, tests that got slower, or everything at once. A
+   uniform slowdown of every file and of import or transform time (~1.3× measured) is a
+   slower runner, not the tests.
+3. **Exact multiples of one second** are real timers: a test that takes 3.00 s or 5.01 s waits
+   on a `sleep`, a retry delay or a poll interval. Measured: a mock of a `sleep` export that the
+   module's own internal calls never went through cost 185 s in one file.
+4. **Late-starting long files form the tail.** A file's start is its end time minus its
+   duration. With no timing cache on CI, a runner that splits by file starts the largest files
+   first, so a small file with slow tests starts last and the run waits for it. List the files
+   that start in the last quarter of the run and take over a few seconds: split or speed up
+   those first.
+
 ## Act on
 
 The stack file's table maps a profile to a change. Two rows hold everywhere:
