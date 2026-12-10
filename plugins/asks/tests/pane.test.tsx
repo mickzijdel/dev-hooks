@@ -456,6 +456,95 @@ test('the Done button says what it sends by its label alone', async ($, on) => {
   expect(await ui.find({ type: 'Text', text: /Sends “done”/ })).toBeUndefined()
 })
 
+test('a batch of asks starts at the recommendations; a digit flips one, and Send answers them all', async ($, on) => {
+  const batch = ask(
+    'bat',
+    'Hands-off rules',
+    NOW - 500,
+    [
+      'Three asks; yes to all clears them.',
+      '1. Merge the branch into main? Recommend yes.',
+      '2. Push to the shared remote?',
+      '   **Recommend:** No. The reviewer has not read it.',
+      '3. Archive the two finished sessions?',
+    ].join('\n'),
+  )
+  const { ui, store } = await pane($, on, batch)
+
+  expect(await ui.find({ type: 'Text', text: /^ASKS$/ })).toBeTruthy()
+  const answers = async () => (await ui.findAll({ type: 'Button' })).filter(b => b.key?.startsWith('item-bat-')).map(b => [b.props.hotkey, b.text])
+  expect(await answers()).toEqual([['1', 'Yes'], ['2', 'No'], ['3', 'Yes']])
+  expect(await ui.find({ type: 'Text', text: /^Sends “1\. Yes 2\. No 3\. Yes”, as recommended$/ })).toBeTruthy()
+  await ui.press({ key: 'item-bat-3' })
+  expect(await answers()).toEqual([['1', 'Yes'], ['2', 'No'], ['3', 'No']])
+  expect(sentTo(store, 'bat')).toEqual([])
+  expect((await ui.find({ type: 'Button', key: 'send-bat' }))?.props.hotkey).toBe('s')
+  await ui.press({ key: 'send-bat' })
+  await ui.unmount()
+  expect(sentTo(store, 'bat')).toEqual(['1. Yes 2. No 3. No\n\n(This answers your ask: “Three asks; yes to all clears them.”)'])
+})
+
+test('Yes to all answers every ask of a batch yes', async ($, on) => {
+  const batch = ask('bat', 'Hands-off rules', NOW - 500, 'Two asks.\n1. Merge it? Recommend no.\n2. Push it?')
+  const { ui, store } = await pane($, on, batch)
+
+  expect((await ui.find({ type: 'Button', key: 'all-bat' }))?.props.hotkey).toBe('a')
+  await ui.press({ key: 'all-bat' })
+  await ui.unmount()
+  expect(sentTo(store, 'bat')[0]).toMatch(/^1\. Yes 2\. Yes\n/)
+})
+
+test('Coming up lists what each brief says comes next, soonest first, with the step each session is on', async ($, on) => {
+  const brief = (path: string) => (session: string) => [`brief:${session}`, { session, path }] as [string, unknown]
+  const files: Record<string, string> = {
+    '/s/mig/scratchpad/brief-mig.md': '## Path\n- done: a\n- now: b\n- next, Mick: c\n## Coming up for Mick\n- tomorrow: test the import\n',
+    '/s/ui/scratchpad/brief-ui.md': '## Coming up for Mick\n- now: look at the screenshots — after the build\n- ~2h: merge\n',
+    '/s/quiet/scratchpad/brief-q.md': '## Path\n- done: a\n- now: b\n## Coming up for Mick\n- none\n',
+  }
+  const store = seeded(goAhead, choice)
+  for (const [path, session] of [['/s/mig/scratchpad/brief-mig.md', 'mig'], ['/s/ui/scratchpad/brief-ui.md', 'ui'], ['/s/quiet/scratchpad/brief-q.md', 'quiet']] as const) {
+    const [key, value] = brief(path)(session)
+    store.set(key, value)
+  }
+  engine(on, store)
+  on('fs.read', (_, e) => ({ value: files[e.path] ?? '' }))
+  await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount(PANE)
+
+  expect(await ui.find({ type: 'Text', text: /^COMING UP FOR YOU$/ })).toBeTruthy()
+  const rows = (await ui.findAll({ type: 'Text' })).map(t => t.text)
+  const from = rows.indexOf('COMING UP FOR YOU')
+  expect(rows.slice(from + 1, from + 10)).toEqual([
+    'Asks UI',
+    'now',
+    'look at the screenshots',
+    'after the build',
+    '~2h',
+    'merge',
+    'Database import',
+    'step 2 of 3',
+    'tomorrow',
+  ])
+  // "now" also stands in the memo's corner, as the ask's age.
+  expect((await ui.findAll({ type: 'Text', text: /^now$/ })).filter(t => t.props.color === '#e08a80').length).toBe(1)
+  expect(await ui.find({ type: 'Text', text: /^Cleanup notes · step 2 of 2 · nothing coming up$/ })).toBeTruthy()
+  await ui.unmount()
+})
+
+test('writing a brief records its path for every pane; another file does not', async ($, on) => {
+  const store = engine(on)
+  on('tool.call', () => ({ result: {} }))
+
+  await $.tool.call({ tool: 'Write', file_path: '/work/notes.md', content: 'x' })
+  expect(store.has('brief:mine')).toBe(false)
+  await $.tool.call({ tool: 'Write', file_path: '/tmp/s/scratchpad/brief-x.md', content: 'x', agentId: 'ag' })
+  expect(store.has('brief:mine')).toBe(false)
+  await $.tool.call({ tool: 'Edit', file_path: '/work/.claude/briefs/x.md', old_string: 'a', new_string: 'b', replace_all: false })
+  expect(store.get('brief:mine')).toEqual({ session: 'mine', path: '/work/.claude/briefs/x.md' })
+  await $.session.end({ reason: 'other', sessionId: 'mine', resume: undefined as never })
+  expect(store.has('brief:mine')).toBe(false)
+})
+
 test('Not now sets the ask aside: nothing sent, out of the count, and it can be brought back', async ($, on) => {
   const { ui, store } = await pane($, on, task, goAhead)
 

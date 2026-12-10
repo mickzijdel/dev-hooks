@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { ago, describe, inOrder, labelled } from '../hooks/describe'
+import { ago, comingOrder, describe, inOrder, labelled } from '../hooks/describe'
 
 const ask = (move: string, context = '', changed = '', topic?: string) => ({ move, context, changed, topic })
 
@@ -121,6 +121,34 @@ test('the ask whose answer starts the most agent work comes first; one with no e
   const none = { ...ask('None?'), at: 5, work: 0 }
   const second = { ...ask('Second?\n**Blocks:** a push'), at: 1 }
   expect(inOrder([none, unknown, blocking, second]).map(x => x.move[0])).toEqual(['S', 'B', 'U', 'N'])
+})
+
+test('a batch of asks is one memo, each item answered yes unless the session recommends no', async () => {
+  const d = describe(
+    ask(
+      'Three asks; yes to all clears them.\n1. Merge the branch? **Blocks:** the release.\n2. Push it?\n   **Recommend:** No. Not reviewed yet.\n3. Archive the sessions? Recommendation: no',
+      '**Undo:** Easy.',
+    ),
+  )
+  expect(d.kind).toBe('batch')
+  expect(d.question).toBe('Three asks; yes to all clears them.')
+  expect(d.items.map(i => [i.number, i.yes])).toEqual([
+    [1, true],
+    [2, false],
+    [3, false],
+  ])
+  // An item's own labels answer that item: none becomes the batch's recommendation or a fact row.
+  expect([d.recommend, d.body, d.facts.map(f => f.key)]).toEqual(['', '', ['UNDO']])
+  expect(describe(ask('2 asks.\n1. A?\n2. B?')).kind).toBe('batch')
+  // A list of steps, or one ask, is no batch.
+  expect(describe(ask('Run these steps.\n1. A\n2. B')).kind).not.toBe('batch')
+  expect(describe(ask('Two asks; yes clears it.\n1. Only one?')).kind).not.toBe('batch')
+})
+
+test('sessions come in the order the person is needed: now, then times, then times unread, then nothing', async () => {
+  const c = (label: string, ...whens: string[]) => ({ label, items: whens.map(when => ({ when, what: 'x' })) })
+  const order = comingOrder([c('none'), c('later', 'after the deploy'), c('soon', '~2h', 'tomorrow'), c('now', 'now'), c('also none')])
+  expect(order.map(x => x.label)).toEqual(['now', 'soon', 'later', 'also none', 'none'])
 })
 
 test('a length of time is said in the fewest words', async () => {

@@ -1,8 +1,9 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer, UiPressArgument } from 'claude-code'
 
-import type { Ask, PaneView, Presence, Receipt } from '../types'
-import { ago, describe, inOrder, type Described, type Kind } from './describe'
+import type { Ask, BriefFile, Coming, PaneView, Presence, Receipt } from '../types'
+import { isStatusFile, parseComingUp, parsePath, position, whenRank } from './brief'
+import { ago, comingOrder, describe, inOrder, type BatchItem, type Described, type Kind } from './describe'
 import { parseAsk, questionText, sessionName, statesMove, titleFrom, topicFrom, topicPrompt } from './parse'
 
 const PANE = 'asks'
@@ -30,6 +31,10 @@ const askKey = (session: string) => `ask:${session}`
 /** The prefix of a session's messages; each message adds its own time and count, so none overwrites another. */
 const sendKey = (session: string) => `send:${session}:`
 const hereKey = (session: string) => `here:${session}`
+/** The session's brief file, as its own copy of the mod saw it written: the same rule the session-status pane uses. */
+const briefKey = (session: string) => `brief:${session}`
+/** Briefs are read from disk at most this often: every session's poll would read every brief. */
+const BRIEF_MS = 15_000
 
 /** The text each button sends: fixed here, never written by a model. */
 const SENDS = { yes: 'Yes, go ahead.', no: 'No.', done: 'done' }
@@ -41,6 +46,7 @@ const COLOUR: Record<Kind, string> = {
   reply: '#e3ad55',
   do: '#7db0e6',
   review: '#86c58a',
+  batch: '#e3ad55',
 }
 const CORAL = '#e08a80'
 const RULE = '#33332f'
@@ -50,6 +56,7 @@ const KIND_WORD: Record<Kind, string> = {
   reply: 'ANSWER',
   do: 'DO',
   review: 'REVIEW',
+  batch: 'ASKS',
 }
 
 const EMPTY_VIEW: PaneView = { focus: null, mode: 'view', target: null, receipt: null }
@@ -59,6 +66,12 @@ const sessions = atom({ plugin: 'asks', key: 'sessions' } as const, [], { shape:
 const view = atom({ plugin: 'asks', key: 'view' } as const, EMPTY_VIEW, { shape: 'view-1' })
 /** The sessions that have a message of the pane's waiting to be picked up. */
 const pending = atom({ plugin: 'asks', key: 'pending' } as const, [], { shape: 'pending-1' })
+/** What each session's brief says will come to the person next. */
+const coming = atom({ plugin: 'asks', key: 'coming' } as const, [], { shape: 'coming-1' })
+/** The yes-or-no answers set so far on the batch of asks in the memo. */
+const picks = atom({ plugin: 'asks', key: 'picks' } as const, null, { shape: 'picks-1' })
+/** When the briefs were last read from disk. */
+let briefsReadAt = 0
 
 let poll: Timer | null = null
 let sends = 0
@@ -156,7 +169,7 @@ async function present($: EngineInterface, state: Presence['state']) {
   await $.store.set(hereKey(session), here)
   const all = await stored<Presence>($, 'here:')
   const stale = all.sort((a, b) => b.at - a.at).slice(KEPT_SESSIONS)
-  await Promise.all(stale.map(old => $.store.delete(hereKey(old.session))))
+  await Promise.all(stale.flatMap(old => [$.store.delete(hereKey(old.session)), $.store.delete(briefKey(old.session))]))
   await refresh($)
 }
 
@@ -197,6 +210,35 @@ async function refresh($: EngineInterface) {
   await update($, asks, was => (isSame(was, list) ? was : list))
   await update($, sessions, was => (isSame(was, here) ? was : here))
   await update($, pending, was => (isSame(was, unread) ? was : unread))
+  // A clock behind the last read (a test's, or a changed system time) reads again too.
+  if (now - briefsReadAt >= BRIEF_MS || now < briefsReadAt) {
+    briefsReadAt = now
+    const live = here.filter(s => now - s.at < (s.state === 'running' ? STUCK_MS : QUIET_MS))
+    const found = await briefs($, live, list)
+    await update($, coming, was => (isSame(was, found) ? was : found))
+  }
+}
+
+/**
+ * What every live session's brief says will come to the person: its Coming up for Mick items and its place on its
+ * Path. A session whose brief has neither section, or whose file is gone, is left out.
+ */
+async function briefs($: EngineInterface, here: Presence[], list: Ask[]): Promise<Coming[]> {
+  const files = await stored<BriefFile>($, 'brief:')
+  const found = await Promise.all(
+    here.map(async (s): Promise<Coming | null> => {
+      const file = files.find(f => f.session === s.session)
+      const text = file ? await $.fs.read(file.path).catch(() => '') : ''
+      const steps = text ? parsePath(text) : null
+      const items = text ? parseComingUp(text) : null
+      if (!steps && !items) return null
+      const host = list.find(a => a.session === s.session)?.host
+
+      return { session: s.session, label: s.label, ...(host ? { host } : {}), ...(steps ? { step: position(steps) } : {}), items: items ?? [] }
+    }),
+  )
+
+  return comingOrder(found.filter((c): c is Coming => c !== null))
 }
 
 const isSame = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -284,6 +326,25 @@ async function setAside($: EngineInterface, ask: Ask, isAside: boolean) {
   await patch($, { mode: 'view', focus: isAside ? null : ask.session, receipt: null })
 }
 
+/** Keeps the path of a brief this session wrote, and reads the briefs again at once. */
+async function noteBrief($: EngineInterface, path: string) {
+  if (!isStatusFile(path)) return
+  const file: BriefFile = { session: await $.session.id(), path }
+  await $.store.set(briefKey(file.session), file)
+  briefsReadAt = 0
+  await refresh($)
+}
+
+/** Flips one ask of a batch between yes and no. Nothing is sent until Send. */
+async function flip($: EngineInterface, ask: Ask, number: number) {
+  if (!(await isRead($, ask))) return
+  await update($, picks, was => {
+    const flipped = was?.session === ask.session && was.at === ask.at ? was.flipped : []
+    const next = flipped.includes(number) ? flipped.filter(n => n !== number) : [...flipped, number].sort((a, b) => a - b)
+    return { session: ask.session, at: ask.at, flipped: next }
+  })
+}
+
 async function putBack($: EngineInterface, ask: Ask) {
   await $.store.set(askKey(ask.session), ask)
   await refresh($)
@@ -293,7 +354,7 @@ async function putBack($: EngineInterface, ask: Ask) {
 /** Removes what a session that has ended left in the store: its ask, its presence and the messages for it. */
 async function forget($: EngineInterface, session: string) {
   const keys = (await $.store.keys()).filter(
-    k => k === askKey(session) || k === hereKey(session) || k.startsWith(sendKey(session)),
+    k => k === askKey(session) || k === hereKey(session) || k === briefKey(session) || k.startsWith(sendKey(session)),
   )
   await Promise.all(keys.map(k => $.store.delete(k)))
 }
@@ -396,13 +457,27 @@ export const register: Register = on => {
     }
   })
 
+  // The brief this session last wrote, so every pane can read what it says comes to the person next.
+  on('tool.call', { tool: 'Write' }, async ($, e, next) => {
+    const ran = await next(e)
+    if (e.agentId === undefined && ran.deny === undefined && !ran.isError) await noteBrief($, e.file_path).catch(() => undefined)
+    return ran
+  })
+  on('tool.call', { tool: 'Edit' }, async ($, e, next) => {
+    const ran = await next(e)
+    if (e.agentId === undefined && ran.deny === undefined && !ran.isError) await noteBrief($, e.file_path).catch(() => undefined)
+    return ran
+  })
+
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Input, Select, Markdown, Code } = $.ui.resolve(e)
-    const [all, everyone, state, unread, own, now] = await Promise.all([
+    const [all, everyone, state, unread, upcoming, picked, own, now] = await Promise.all([
       read($, asks),
       read($, sessions),
       read($, view),
       read($, pending),
+      read($, coming),
+      read($, picks),
       $.session.id(),
       $.clock.now(),
     ])
@@ -483,6 +558,46 @@ export const register: Register = on => {
         </Button>
       )
       legend.push('r other answer')
+      if (d.kind === 'batch') {
+        // Each ask of the batch starts at the session's recommendation; a digit flips it, and Send answers them all.
+        const flipped = picked?.session === ask.session && picked.at === ask.at ? picked.flipped : []
+        const says = (item: BatchItem) => item.yes !== flipped.includes(item.number)
+        const reply = d.items.map(i => `${i.number}. ${says(i) ? 'Yes' : 'No'}`).join(' ')
+        const allYes = d.items.map(i => `${i.number}. Yes`).join(' ')
+        const digits = d.items.filter(i => i.number < 10).map(i => i.number)
+        legend.unshift(...(digits.length > 0 ? [`${digits.join(' ')} flip`] : []), 's send', 'a yes to all')
+        return (
+          <Box flexDirection="column" gap={1}>
+            {d.items.map(item => (
+              <Box flexDirection="row" gap={1} alignItems="flex-start">
+                <Button
+                  key={`item-${ask.session}-${item.number}`}
+                  variant={says(item) ? 'primary' : 'secondary'}
+                  {...(item.number < 10 ? key(String(item.number)) : {})}
+                  onPress={() => void flip($, ask, item.number)}
+                >
+                  {`${item.number < 10 ? '' : `${item.number} `}${says(item) ? 'Yes' : 'No'}`}
+                </Button>
+                <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+                  <Markdown text={item.text} />
+                </Box>
+              </Box>
+            ))}
+            <Box flexDirection="row" gap={1} alignItems="center">
+              <Button key={`send-${ask.session}`} variant="primary" {...key('s')} onPress={() => void answer($, ask, reply)}>
+                Send
+              </Button>
+              {hint(`Sends “${reply}”${flipped.length === 0 ? ', as recommended' : ''}`)}
+            </Box>
+            <Box flexDirection="row" gap={1}>
+              <Button key={`all-${ask.session}`} {...key('a')} onPress={() => void answer($, ask, allYes)}>
+                Yes to all
+              </Button>
+              {other}
+            </Box>
+          </Box>
+        )
+      }
       if (d.kind === 'choose') {
         legend.unshift(`${d.options.map(o => o.number).join(' ')} choose`)
         // One filled button at most: the first option the session recommends.
@@ -809,6 +924,50 @@ export const register: Register = on => {
       </Box>
     )
 
+    // What each session's brief says comes to the person next, soonest first; a session with nothing coming is one
+    // muted line.
+    const stepOf = (c: Coming) => (c.step ? `step ${c.step.at} of ${c.step.of}` : '')
+    const comingView = upcoming.length > 0 && (
+      <Box flexDirection="column">
+        <Text dimColor size="caption" weight="semibold">
+          COMING UP FOR YOU
+        </Text>
+        {upcoming.map(c =>
+          c.items.length === 0 ? (
+            hint([c.label, stepOf(c), 'nothing coming up'].filter(Boolean).join(' · '))
+          ) : (
+            <Box flexDirection="column">
+              <Box flexDirection="row" gap={1} alignItems="center">
+                {sessionLink(c)}
+                {c.step && (
+                  <Text dimColor size="caption">
+                    {stepOf(c)}
+                  </Text>
+                )}
+              </Box>
+              {c.items.map(i => (
+                <Box flexDirection="row" gap={1} alignItems="flex-start">
+                  <Box width={10} flexShrink={0}>
+                    <Text size="footnote" weight="semibold" {...(whenRank(i.when) === 0 ? { color: CORAL } : {})}>
+                      {i.when}
+                    </Text>
+                  </Box>
+                  <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+                    <Text size="footnote">{i.what}</Text>
+                    {i.trigger && (
+                      <Text dimColor size="caption">
+                        {i.trigger}
+                      </Text>
+                    )}
+                  </Box>
+                </Box>
+              ))}
+            </Box>
+          ),
+        )}
+      </Box>
+    )
+
     const quietLine = (s: Presence) => `${s.label} (${s.state === 'running' ? `running ${ago(now - s.at)}` : 'idle'})`
     const targets = here.map(s => ({ value: s.session, label: s.label }))
     const running = quiet.filter(s => s.state === 'running').length
@@ -889,6 +1048,7 @@ export const register: Register = on => {
         {receiptView}
         {also}
         {asideView}
+        {comingView}
         {prompt}
         <Text dimColor size="caption">
           {!keys

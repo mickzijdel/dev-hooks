@@ -48,6 +48,24 @@ export type Receipt = {
   askAt?: number
 }
 
+/** What a session's brief says will come to the person, read from its Path and Coming up for Mick sections. */
+export type Coming = {
+  session: string
+  label: string
+  /** The desktop app's id for the session, as on an ask. */
+  host?: string
+  /** Where the session is on its Path ("step 3 of 5"); absent when the brief has no Path. */
+  step?: { at: number; of: number }
+  /** The brief's Coming up for Mick items, as written; empty when it lists none. */
+  items: { when: string; what: string; trigger?: string }[]
+}
+
+/** Where a session's brief file is: the last brief it wrote with Write or Edit. */
+export type BriefFile = { session: string; path: string }
+
+/** The answers the person has set on a batch of asks so far: the items flipped from what the session recommends. */
+export type BatchPicks = { session: string; at: number; flipped: number[] }
+
 /** The pane's own state in one session. */
 export type PaneView = {
   /** The session whose ask is the memo; null shows the first in order. */
@@ -61,6 +79,13 @@ export type PaneView = {
 
 declare module 'claude-code' {
   interface PluginState {
-    asks: { list: Shaped<Ask[]>; sessions: Shaped<Presence[]>; view: Shaped<PaneView>; pending: Shaped<string[]> }
+    asks: {
+      list: Shaped<Ask[]>
+      sessions: Shaped<Presence[]>
+      view: Shaped<PaneView>
+      pending: Shaped<string[]>
+      coming: Shaped<Coming[]>
+      picks: Shaped<BatchPicks | null>
+    }
   }
 }
