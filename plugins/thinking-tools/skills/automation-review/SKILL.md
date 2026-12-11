@@ -37,7 +37,7 @@ Automation is a one-way ratchet unless something also **removes** it. So the **f
 4. **Triage the skill-candidate queue.** For each `Status: open` entry: amend the named skill, add the new one, or decline. Prefer amending; a new skill must first show it triggers on its should-fire prompts and stays quiet on the rest (skill-creator's description test, or a `claude plugin eval` case with a `tool_used: Skill` grader), since every added skill makes picking the right one harder. Rewrite the entry's status line as `Status: shipped <date> <commit>`, `Status: declined <date>: <reason>` or `Status: deferred <date>: <what it waits on>`. A candidate you'd build counts as one of today's picks.
 5. Pick at most **1–2** new ones (zero is fine) and, for each, specify: what it is, whether it's best as a **skill / hook / tool**, a rough effort estimate, and the first concrete step.
 6. **First run of the ISO week only** (normally Monday; check whether an earlier report this week already has a Retire section): the **Retire pass** and the **separate sub-reviews** (below). Run the Retire pass on another day only when asked, or on a major model release.
-7. Write the dated report (below) and post a summary of two or three sentences to the user: the top recommendation, or "nothing new".
+7. Write the dated report (below) and post a summary of two or three sentences to the user: the top recommendation, or "nothing new". A message that asks for decisions follows "Message that asks for decisions" below.
 
 ## Retire pass — prune scaffolding the model outgrew
 
@@ -120,6 +120,16 @@ Write to `plans/automation-reviews/YYYY-MM-DD.md`. Keep it short: leave out a se
 ```
 
 Then give the user two or three sentences: the top recommendation, or "nothing new".
+
+### Message that asks for decisions
+
+When the run also posts to the person (an Asana task or comment, a chat message), that message takes the place of the two-or-three-sentence summary. It carries the decisions, not the report:
+
+- First, one numbered list of decisions only, ranked by how often the problem hits (per day or week), then by what it blocks. Each item: what is wrong today (with its number, such as "10 bypasses a day"), what the change does, and the recommendation as yes or no.
+- Anywhere in the message, name each thing by what it does. Never use a label that only the report defines ("the 8 Dec item", "solo rerun").
+- Under that list: items still waiting from earlier messages, then what got done, one line each.
+- Build briefs, report paths and other detail go below a divider line.
+- A build brief names the branch and says "in this session's worktree, or `.worktrees/<branch>` when the session has none". The desktop app blocks edits in a second worktree.
 
 ## Scheduling
 
