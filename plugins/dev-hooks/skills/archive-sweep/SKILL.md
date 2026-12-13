@@ -1,6 +1,6 @@
 ---
 name: archive-sweep
-description: "Use when the user asks which of their open Claude sessions are finished, across sessions: \"can any of my open sessions be archived?\", \"anything that can be archived?\", \"which sessions are done?\", \"clean up my open sessions\", \"archive sweep\". Not for archiving one named session or the current one (\"archive this session\")."
+description: "Use when the user asks which of their open Claude sessions are finished, across sessions. Not for archiving one named session or the current one (\"archive this session\"). Triggers on \"can any of my open sessions be archived?\", \"anything that can be archived?\", \"which sessions are done?\", \"clean up my open sessions\", \"archive sweep\"."
 ---
 
 # Archive sweep

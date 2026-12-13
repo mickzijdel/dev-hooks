@@ -1,6 +1,6 @@
 ---
 name: the-algorithm
-description: Use before the first edit of a change that is not fully specified (a feature, a fix with open choices, a new prompt, hook, process or doc), and when a request piles on requirements, options or steps. Triggers on "run the algorithm", "question the requirements", "what can we delete", "Musk's algorithm". Skip plain questions and fully specified edits ("rename X to Y", a typo).
+description: Use before the first edit of a change that is not fully specified (a feature, a fix with open choices, a new prompt or hook). Skip plain questions and fully specified edits (a rename, a typo). Also when a request piles on requirements, options or steps, a new process or doc, or on "run the algorithm", "question the requirements", "what can we delete", "Musk's algorithm".
 ---
 
 # The algorithm

@@ -1,6 +1,6 @@
 ---
 name: test-suite-tuning
-description: Use before fixing any flaky test or slow test run, and to improve an existing test suite rather than write new tests: "fix flaky tests", "this test fails randomly on CI or in the merge queue", "passes alone, times out in the full run", "the CI test job got slow", "speed up the test suite", "prune the tests", "remove useless/redundant tests", "merge tests", "find missing tests", "what isn't tested", "audit test quality", or mutation testing (Stryker, mutant, mutmut). TypeScript/JavaScript (Vitest, Jest, Playwright), Rails (Minitest) and pytest. Not for test-first work on new code (test-driven-development).
+description: Use before fixing any flaky test or slow test run, and to improve an existing test suite rather than write new tests. Not for test-first work on new code (test-driven-development). Triggers on "fix flaky tests", "this test fails randomly on CI or in the merge queue", "passes alone, times out in the full run", "the CI test job got slow", "speed up the test suite", "prune the tests", "remove useless/redundant tests", "merge tests", "find missing tests", "what isn't tested", "audit test quality", or mutation testing (Stryker, mutant, mutmut). TypeScript/JavaScript (Vitest, Jest, Playwright), Rails (Minitest) and pytest.
 allowed-tools:
   - Bash
   - Read

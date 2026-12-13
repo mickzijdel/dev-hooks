@@ -1,6 +1,6 @@
 ---
 name: practical-charts
-description: Use when making or reviewing a chart or data table that will be posted, shared, or put in a report, deck or newsletter, and on "make this chart shareable", "chart this for a post", "is this chart misleading", "critique my chart". Not for palette values (dataviz) or which fields a view shows (data-before-design).
+description: Use when making or reviewing a chart or data table to be posted, shared, or put in a report, deck or newsletter. Not for palette values (dataviz) or which fields a view shows (data-before-design). Also on "make this chart shareable", "chart this for a post", "is this chart misleading", "critique my chart".
 ---
 
 # Practical charts

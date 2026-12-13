@@ -1,6 +1,6 @@
 ---
 name: expose-service
-description: "Use to make a private service reachable (Tailscale, Cloudflare Tunnel, proxy): \"expose X\", \"put this behind a URL\", \"give me access to the admin panel\", \"set up a tunnel to\", \"I can't reach it from outside\", a deploy that 502s or has a cert warning, or an exposure audit. Not for choosing hosting."
+description: "Use to make a private service reachable (Tailscale, Cloudflare Tunnel, proxy), for a deploy that 502s or has a cert warning, or an exposure audit. Not for choosing hosting. Triggers on \"expose X\", \"put this behind a URL\", \"give me access to the admin panel\", \"set up a tunnel to\", \"I can't reach it from outside\"."
 ---
 
 # Exposing an internal service

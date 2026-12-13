@@ -1,6 +1,6 @@
 ---
 name: off-topic-improvements
-description: "Use to work through a repo's plans/off-topic-improvements.md backlog: \"drain the backlog\", \"address the off-topic improvements\", \"work through the improvements file\", or clearing parked items. Not for finding new improvements."
+description: "Use to work through a repo's plans/off-topic-improvements.md backlog. Not for finding new improvements. Triggers on \"drain the backlog\", \"address the off-topic improvements\", \"work through the improvements file\", or clearing parked items."
 ---
 
 # Draining the off-topic-improvements backlog

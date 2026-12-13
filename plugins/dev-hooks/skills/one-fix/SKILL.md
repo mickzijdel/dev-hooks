@@ -1,6 +1,6 @@
 ---
 name: one-fix
-description: Use when several bugs, review findings or edge cases look related and are about to be patched one by one, when a fix adds the same check in a second place or a third special case, when the fix for a bug or alert only changes a message, adds a retry or repairs one record, before wrapping up a diff or PR, or on "one fix for all of these", "find the root fix", "stop patching edge cases", "why do we keep fixing this". Takes a diff, a PR or the whole repo. Not for one isolated bug (systematic-debugging) or module depth (codebase-design).
+description: Use when several bugs, review findings or edge cases look related and are about to be patched one by one. Not for one isolated bug (systematic-debugging) or module depth (codebase-design). Also when a fix adds the same check in a second place or a third special case, when the fix for a bug or alert only changes a message, adds a retry or repairs one record, before wrapping up a diff or PR, or on "one fix for all of these", "find the root fix", "stop patching edge cases", "why do we keep fixing this". Takes a diff, a PR or the whole repo.
 allowed-tools:
   - Bash
   - Read

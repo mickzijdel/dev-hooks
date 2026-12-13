@@ -1,6 +1,6 @@
 ---
 name: design-process
-description: Use when designing or restyling a UI (landing page, app screen, dashboard, component), on "make it look good", "less generic" or "more premium", when it looks AI-generated or bland, or for several visual directions, a design critique or a pre-ship polish pass. Not for Tailwind mechanics (tailwind).
+description: Use when designing or restyling a UI (landing page, app screen, dashboard, component), or when it looks AI-generated or bland. Not for Tailwind mechanics (tailwind). Also on "make it look good", "less generic" or "more premium", or for several visual directions, a design critique or a pre-ship polish pass.
 allowed-tools:
   - Read
   - Write

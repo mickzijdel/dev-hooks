@@ -1,6 +1,6 @@
 ---
 name: loop-oversight
-description: "Use before launching a many-iteration loop (/loop, a /schedule routine, a Workflow fan-out) or when one drifts, runs unbounded or leaves no trail: \"loop over every X\", \"go through all the Y and track status\", \"automate this repetitive sweep\", \"run this on a schedule\". Not for one-shot fan-out."
+description: "Use before launching a many-iteration loop (/loop, a /schedule routine, a Workflow fan-out) or when one drifts, runs unbounded or leaves no trail. Not for one-shot fan-out. Triggers on \"loop over every X\", \"go through all the Y and track status\", \"automate this repetitive sweep\", \"run this on a schedule\"."
 ---
 
 # Running loops with oversight
