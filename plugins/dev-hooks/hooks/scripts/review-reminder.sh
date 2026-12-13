@@ -83,6 +83,6 @@ else
   MSG="${SENTINEL} You changed code this session (${COUNT} added lines) and have not run a code review."
 fi
 
-MSG="${MSG} Run a code review now — the /code-review skill, or a code-reviewer agent such as superpowers:requesting-code-review. IMPORTANT: keep iterating — run the review, address every finding, then re-run the review, repeating until it comes back entirely clean. Do not stop after a single pass."
+MSG="${MSG} Run a code review now — the /code-review skill, or a code-reviewer agent such as superpowers:requesting-code-review. Address every finding, then re-run the review until it comes back clean: a fix can bring in a finding of its own."
 
 reminder_emit_stop "$MSG"

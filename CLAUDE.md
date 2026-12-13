@@ -291,6 +291,14 @@ session-status pane, which reads the same end report for one session, except a c
 - **Prefer a leading word over a restated triad**: one strong pretrained word ("tight",
   "red", "relentless") anchors behaviour in fewer tokens than "fast, deterministic,
   low-overhead" ever will.
+- **Write for the current model, not an older one** — this covers hook messages too, which
+  Claude reads as instructions. No emphasis (capitals, "IMPORTANT", "be extra careful") and no
+  "think step by step": current models follow plain wording and over-apply emphasis. A rule
+  says when it applies and why, so it covers cases its author didn't foresee. Number steps
+  only where order matters; otherwise give the goal and how to tell it's done. No standing
+  "always use a subagent" or "double-check your work": say when delegation pays and which
+  check against the completion criteria counts. `tests/test_skill_wording.py` fails shouted
+  emphasis and reasoning scaffolds in skill files.
 - **Completion criteria must be checkable** ("every modified file accounted for", not "be
   thorough") — a vague criterion invites stopping early.
 - Push material only some runs need into `references/*.md` (progressive disclosure); keep
