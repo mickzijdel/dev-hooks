@@ -1,6 +1,6 @@
 ---
 name: ea-mindset
-description: Use when working on a problem with real stakes - a decision, plan, priority call, proposal, budget, strategy, or any conclusion drawn from data (metric, survey, experiment, before-and-after, impact estimate) - to think it through the way effective-altruism analysis does. Also on "is this worth it", "should we do X", "which option", "what should I prioritise", "did X work", "what does the data say", "think about this like an EA". Not for routine coding, factual lookups or chat.
+description: Use when a decision, plan, priority call, budget, strategy or conclusion from data has real stakes, to think it through as effective-altruism analysis does. Not for routine coding, lookups or chat. Covers a proposal or any conclusion drawn from data (metric, survey, experiment, before-and-after, impact estimate). Also on "is this worth it", "should we do X", "which option", "what should I prioritise", "did X work", "what does the data say", "think about this like an EA".
 ---
 
 # EA mindset

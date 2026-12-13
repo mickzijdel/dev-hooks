@@ -1,6 +1,6 @@
 ---
 name: compress-comments
-description: "Use when this session's code left verbose or redundant comments: after a feature, before commit or merge, when the compress-comments-reminder hook fires, or on \"compress the comments\", \"clean up your comments\", \"review the comments you added\". Not for code structure (code-simplifier)."
+description: "Use when this session's code left verbose or redundant comments: after a feature, before commit or merge, or when the compress-comments-reminder hook fires. Not for code structure (code-simplifier). Also on \"compress the comments\", \"clean up your comments\", \"review the comments you added\"."
 allowed-tools:
   - Read
   - Edit

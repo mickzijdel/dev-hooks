@@ -1,6 +1,6 @@
 ---
 name: data-before-design
-description: Use before building a view of stored data (card, panel, table, dashboard, report, profile page), and when a stakeholder says what to show, a field looks obviously useful, layouts for the same records compete, or several cards or charts cover the same categories. Not for pure looks (design-process) or how a posted chart reads (practical-charts).
+description: Use before building a view of stored data (card, panel, table, dashboard, report, profile page). Not for pure looks (design-process) or how a posted chart reads (practical-charts). Also when a stakeholder says what to show, a field looks obviously useful, layouts for the same records compete, or several cards or charts cover the same categories.
 ---
 
 # Data before design

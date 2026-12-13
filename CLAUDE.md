@@ -286,6 +286,10 @@ session-status pane, which reads the same end report for one session, except a c
 - **Descriptions are trigger lists, not feature dumps** — every model-invocable description
   sits in the context window every turn, so it earns harder pruning than the body. Front-load
   when to fire; the body holds the rest.
+- **The first 200 characters are what the model sees.** The skill listing cuts each
+  description at about 200 characters, so the "when not to use" sentence (`Not for …`, `Skip …`)
+  goes right after the first "Use when" sentence, before the trigger phrases, never at the end.
+  `tests/test_skill_descriptions.py` fails an exclusion that ends past character 200.
 - **No-op test, per sentence**: does this line change behaviour versus what the model does by
   default? If not, delete the sentence — don't trim words from it.
 - **Prefer a leading word over a restated triad**: one strong pretrained word ("tight",

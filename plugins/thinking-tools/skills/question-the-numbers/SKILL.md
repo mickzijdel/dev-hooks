@@ -1,6 +1,6 @@
 ---
 name: question-the-numbers
-description: Use when analysing data or drawing a conclusion from numbers - a query result, metric, dashboard, survey, experiment or A/B test, before-and-after comparison, impact or cost-effectiveness estimate - and before reporting a finding drawn from data or recommending a decision from one. Also on "what does the data say", "did X work", "is this significant", "which option do the numbers favour", "sanity-check this analysis". Not for chart design (practical-charts) or which fields a view shows (data-before-design).
+description: Use when analysing data, or before reporting a finding or recommending a decision drawn from numbers. Not for chart design (practical-charts) or which fields a view shows (data-before-design). Covers a query result, metric, dashboard, survey, experiment or A/B test, before-and-after comparison, impact or cost-effectiveness estimate. Also on "what does the data say", "did X work", "is this significant", "which option do the numbers favour", "sanity-check this analysis".
 ---
 
 # Question the numbers

@@ -1,6 +1,6 @@
 ---
 name: repo-review
-description: "Use for a whole-repo review or audit of an existing or inherited codebase: \"review this repository\", \"audit this codebase\", \"what's wrong with this app\", \"I just inherited this project\", or a multi-axis sweep (\"review for performance, smells, structure\"). Not for one diff or PR (/code-review)."
+description: "Use for a whole-repo review or audit of an existing or inherited codebase, or a multi-axis sweep (\"review for performance, smells, structure\"). Not for one diff or PR (/code-review). Triggers on \"review this repository\", \"audit this codebase\", \"what's wrong with this app\", \"I just inherited this project\"."
 allowed-tools:
   - Read
   - Bash

@@ -1,6 +1,6 @@
 ---
 name: deslop
-description: Use before calling a coding task done, committing or merging, and on "deslop", "de-LLMify", "remove the AI slop", "make this look human-written", "clean up your code", or when the diff grew, added fallbacks or defensive checks, or duplicated logic or tests. Not for comments only (compress-comments).
+description: Use before calling a coding task done, committing or merging, and when the diff grew, added fallbacks or defensive checks, or duplicated logic or tests. Not for comments only (compress-comments). Also on "deslop", "de-LLMify", "remove the AI slop", "make this look human-written", "clean up your code".
 allowed-tools:
   - Bash
   - Read

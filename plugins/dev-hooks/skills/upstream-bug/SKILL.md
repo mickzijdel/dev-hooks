@@ -1,6 +1,6 @@
 ---
 name: upstream-bug
-description: Use when a dependency or tool you don't own is broken and needs an upstream report plus a temporary workaround. Triggers on "this is an upstream bug", "report this upstream", "work around the library bug", "pin a patched fork", or a failure traced into vendored code. Not for the repo's own bugs.
+description: Use when a dependency or tool you don't own is broken and needs an upstream report plus a temporary workaround. Not for the repo's own bugs. Triggers on "this is an upstream bug", "report this upstream", "work around the library bug", "pin a patched fork", or a failure traced into vendored code.
 ---
 
 # Upstream Bug

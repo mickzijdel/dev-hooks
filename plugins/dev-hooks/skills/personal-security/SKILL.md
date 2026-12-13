@@ -1,6 +1,6 @@
 ---
 name: personal-security
-description: "Use for security work on your own laptop, servers or accounts, not code: a hardening pass or re-run of a security audit, \"am I affected by\" a CVE or a flaw in the news, a pasted security warning to check against this machine, or vetting an app, extension, plugin or .deb before installing it. Not for a PR or diff (/security-review), a vulnerable package in an app (dependency-upgrade) or fact-checking a draft (fact-check)."
+description: "Use for security work on your own laptop, servers or accounts. Not for a PR or diff (/security-review), a vulnerable package in an app (dependency-upgrade) or fact-checking a draft (fact-check). Covers a hardening pass or re-run of a security audit, \"am I affected by\" a CVE or a flaw in the news, a pasted security warning to check against this machine, or vetting an app, extension, plugin or .deb before installing it."
 ---
 
 # Personal security
