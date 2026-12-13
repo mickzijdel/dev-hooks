@@ -1671,3 +1671,39 @@ PRs opened this run:
 | Feed https://upliftai.substack.com/feed | fetch failed: proxy | Problem | Blocked by network policy. |
 | Feed https://claude.dev/rss.xml | fetch failed: proxy | Problem | Blocked by network policy. |
 | Page https://ai-automations-db.vercel.app/database | fetch failed: proxy | Problem | Blocked by network policy. |
+
+## 2026-12-13
+
+Sources scanned (7-day window; commits the 2026-12-09 run logged are not repeated):
+- `nateberkopec/dotfiles`: 4 commits (`cae72c0`, `71b5340`, `7150b91`, `f6aa7eb`).
+- `benthamite/dotfiles`: 122 commits dated 2026-12-08 to 12-12, about 40 of them the removal of Epoch-specific config.
+- Feeds: Claude Code changelog 2.1.341, 2.1.345 and 2.1.346 are new. ai-productivity-digest, the upliftai Substack and claude.dev RSS could not be reached.
+- Pages: ai-automations-db.vercel.app/database could not be reached.
+
+PRs opened this run:
+- https://github.com/mickzijdel/dev-hooks/pull/64: every skill description's "Not for …" / "Skip …" sentence moved inside the listing's first 200 characters, with a test (benthamite `386a1bf`).
+- https://github.com/mickzijdel/dev-hooks/pull/65: CLAUDE.md rule against instructions written for an older model, a skill-wording test, and review-reminder's message without "IMPORTANT" (benthamite `80bd92b`, `662e2da`).
+
+| Suggestion | Source | Decision | Reasoning |
+|---|---|---|---|
+| Re-check PR #56 and rails-toolkit PR #15: `claude plugin validate --strict` no longer fails on files in a plugin's `bin/` folder (now a note) | Claude Code changelog 2.1.346 | Deferred | Both PRs were opened because 2.1.336 made `--strict` fail on `bin/`. #56 quotes that claude.ai refuses such plugins, which 2.1.346 doesn't say changed, so they may still be worth merging; decide on that ground, not the validate failure. |
+| Refuse `git commit --no-verify`, which skips the repo's own pre-commit hooks | benthamite commit `dadfa38` | Deferred | Real gap: hk's checks, guard-smoke included, are skipped. dangerous-command-guard holds only the catastrophic few by design, so this belongs in dcg's rule packs or an opt-in `ask`; worth a PR if a session is ever seen doing it. |
+| Refuse a whole-tree `git restore .` / `git checkout -- .` | benthamite commit `477456b` | Duplicate | dcg's core git pack (run by `dcg-guard.sh`) already denies these; dangerous-command-guard leaves them to it by design. Open PR #60 covers the shared-checkout `add -A`/`commit -a`/`stash` side. |
+| Judge a Monitor tool's command as a Bash command | benthamite commit `8cdfe59` | Duplicate | Their own commit notes Claude Code already sends Monitor commands to a `Bash` matcher; dev-hooks' guards match `Bash`. |
+| End every guard denial with where the rules are written; guard false-positive fixes (`find` after `-iname`, `ps` from `pgrep`, `command -v` with several names, Python heredocs that run nothing, globs in search roots) | benthamite commits `c24aa7d`, `e47e21c`, `08332b8`, `2d91937`, `1c5a711`, `d3bc542` | Out of scope | Fixes to their own agent-guard's policies, which dev-hooks' guards don't share. dev-hooks denials already name the opt-out variable. |
+| Refuse `sed` on a saved tool result unless it prints numbered lines; refuse command text with two dollar signs before a bracket | benthamite commits `8f7e546`, `61bb765` | Rejected | Narrow fixes for mistakes their sessions made; no sign of either here. |
+| Exposure watch: a scheduled check of what personal data is exposed online, with collectors, a catalogue and a review procedure; agent commits to exposure-bearing paths say what they expose | benthamite commits `3e40d4f`, `654b22b`, `1230813`, `2a43595`, `c51f65b` | Deferred | Could become a personal-security audit section. The plan moved to private notes (`07240a0`), so wait until the shape is public. |
+| Route agent edits of the main dotfiles checkout through a worktree, and a helper that gives an agent its own worktree and lands it on master | benthamite commits `226d8a6`, `d47e8ca` | Deferred | Shared-checkout safety again. Open PR #60 and worktree-setup cover part; a general "edit a shared checkout only through a worktree" guard needs a way to tell a shared checkout from a solo one. |
+| Global instructions: say when subagents pay, keep self-checks in the main session; parked decisions listed in full and numbered; ask all foreseeable questions in one list | benthamite commits `8c37485`, `57d8efa`, `02adca7` | Duplicate | PR #65's rule covers the subagent and re-check point; #63 (merged) lists decisions in full; brief-back already asks its questions in one batch. |
+| Alerting: report a scheduled job's failure only once it has lasted an hour, immediately for failures that cannot persist; settled notifications leave the inbox | benthamite commits `8cddf77`, `4902a6e`, `2eb9851`, `e62491d`, `fca0242` | Deferred | A sound rule for loop-oversight's failure reporting. That skill has no alerting section yet; add one with the 2026-12-09 recurring-failures row if loops start paging. |
+| Move a live session's log to another project directory through a helper session | benthamite commits `852b6f1`, `45cd08b` | Out of scope | Depends on their Emacs-driven session tooling. |
+| request-review: context that Codex writes again is bookkeeping, not a user turn | benthamite commit `848daf9` | Out of scope | Codex-specific transcript handling. |
+| Epoch offboarding (~40 commits), Slack/Google/calendar credentials, gdoc comment-thread guard, Codex hook releases, skill-inventory regeneration, overnight-todos retirement, secret-index, repair.md responder, Emacs | benthamite commits `3010cc7`, `b39f00b`, `f5b6965`, `1731148`, `36e71e4`, `a493a01`, `d260278` and the rest dated 12-08 to 12-12 | Out of scope | Personal environment. |
+| Pi agent upgrades, December dependency pins, Google AI Ultra in the no-training ADR | nateberkopec commits `f6aa7eb`, `7150b91`, `71b5340`, `cae72c0` | Out of scope | Personal toolchain and provider policy. Nothing Rails-specific for rails-toolkit. |
+| Auto mode now checks Claude's edits to scripts that PreToolUse and PermissionRequest hooks run; ignores approvals from hooks of skills, commands and agents | Claude Code changelog 2.1.345, 2.1.346 | Rejected | Checked: no dev-hooks hook emits `allow`, and hook scripts live in the plugin cache, not the project. |
+| Stop and tool hooks receive `model` and `context_window.context_window_size` | Claude Code changelog 2.1.345 | Deferred | Could let verify-work or the status pane size their output to the window; no need seen yet. |
+| Resume failed or stopped workflows (`p` in /workflows); background MCP results over 50,000 characters saved to a file; `claude -p` exits 1 when a skill can't build its prompt; sandbox and gateway changes | Claude Code changelog 2.1.341–2.1.346 | Out of scope | No dev-hooks surface depends on them. |
+| Feed https://epoch-research.github.io/ai-productivity-digest/feed.xml | fetch failed: proxy | Problem | Blocked by network policy. |
+| Feed https://upliftai.substack.com/feed | fetch failed: proxy | Problem | Blocked by network policy. |
+| Feed https://claude.dev/rss.xml | fetch failed: proxy | Problem | Blocked by network policy. |
+| Page https://ai-automations-db.vercel.app/database | fetch failed: proxy | Problem | Blocked by network policy. |
