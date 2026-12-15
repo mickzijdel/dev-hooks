@@ -14,7 +14,7 @@ Part of the [dev-hooks marketplace](../../README.md), alongside `dev-hooks`,
 |-------|----------|
 | `but-for-real` | About to claim something is done/fixed/working — forces re-reading the real code, running it, and separating verified from assumed. |
 | `the-algorithm` | Before the first edit of a change that is not fully specified — runs Musk's five steps in strict order (question every requirement with its owner and the case against it, delete, simplify, accelerate, automate last) and shows them as a short block before building. |
-| `premortem` | Before committing to a non-trivial plan — imagines it already failed and works backward to failure modes, hidden assumptions, and a revised plan. |
+| `premortem` | Before committing to a non-trivial plan, or before presenting one or a batch of decisions for a yes — imagines it already failed and works backward to failure modes, hidden assumptions, and a revised plan. |
 | `ea-mindset` | A problem with real stakes (a decision, plan, priority call, proposal, budget, or a conclusion from data) — 16 effective-altruism questions Claude runs on its own reasoning without being asked: the decision and what would change your mind, base rates, counterfactual and opportunity cost, denominator, missing options, heavy tails, marginal vs average, Goodhart, noise, a Fermi check, the strongest case against, calibrated confidence, crucial considerations, scope. Reports only what changed the answer. Hands data work to `question-the-numbers`. |
 | `question-the-numbers` | Analysing data or drawing a conclusion from numbers (a metric, an experiment, a before-and-after, an impact estimate) — the decision and a private prior before looking, raw-row checks before the answer, checks that fire only when their trigger applies (counterfactual, denominator, non-response, confounding, incomplete periods, noise, winner's curse, heavy tails, marginal vs average, Goodhart), and an answer that leads with the corrected number. |
 | `board` | You want hard, independent critique — convenes a panel of real parallel advisor subagents, then a chairman synthesizes. |
@@ -44,7 +44,7 @@ hook pushes it to reach for them on its own. It injects context only and blocks 
 
 | Hook | Fires on | Opt out |
 |------|----------|---------|
-| `thinking-tools-reminder` | `SessionStart` — reminds Claude to reach for these tools proactively at the moments they fit (handed a task → `brief-back`; before the first edit of an open-ended change → `the-algorithm`; before committing to a plan → `premortem`; before claiming done → `but-for-real`; when a plan/draft needs hard critique → `board`; …). | `THINKING_TOOLS=false` |
+| `thinking-tools-reminder` | `SessionStart` — reminds Claude to reach for these tools proactively at the moments they fit (handed a task → `brief-back`; before the first edit of an open-ended change → `the-algorithm`; before committing to a plan or presenting one for a yes → `premortem`; before claiming done → `but-for-real`; when a plan/draft needs hard critique → `board`; …). | `THINKING_TOOLS=false` |
 
 ## Install
 
