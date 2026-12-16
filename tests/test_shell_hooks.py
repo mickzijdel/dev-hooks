@@ -7275,6 +7275,10 @@ _PM_STEPS = "\n".join(
         "**Your move:** Approve the design?\n**Recommend:** Yes.\n"
         + "**Changed:**\n- drafted it from the intake notes\nDesign:\n"
         + _PM_STEPS,
+        # A routine verb that puts the laid-out plan up for a yes.
+        "**Your move:** Ship the rollout plan below? I recommend yes.\n\n"
+        "Each org group moves on its own night, so a bad night stops one group.\n"
+        + _PM_STEPS,
         # Batch items written as tasks, with no question mark.
         "**Your move:** Three asks; yes to all clears them.\n"
         + "\n".join(f"{i}. Run `sync --org {i}`. Recommend: yes." for i in range(1, 4))
@@ -7316,6 +7320,11 @@ def test_premortem_fires_on_a_plan_or_batch_for_a_yes(tmp_path, last):
         + "\n".join(f"{i}. finding {i} in the backfill script" for i in range(1, 4))
         + "\n"
         + "The backfill now skips rows it already copied. " * 6,
+        # A setup line inside Changed keeps its bullets in the Changed block.
+        "**Your move:** Approve the approach? I recommend yes.\n"
+        "**Changed:**\nFiles edited:\n- a.py\n- b.py\n- c.py\n"
+        + "The parser now reads empty input without raising. "
+        * 6,
         # A number phrase in the last lines of a report with no Your move block.
         "The parser now handles empty input and the report reads cleanly. "
         * 6

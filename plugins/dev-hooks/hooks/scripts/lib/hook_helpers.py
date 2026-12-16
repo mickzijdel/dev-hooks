@@ -1217,10 +1217,12 @@ _PLAN_RE = re.compile(
     re.IGNORECASE,
 )
 _LIST_ITEM_RE = re.compile(r"^\s*(?:\d+[.)]|[-*+])\s+\S")
-# A question that opens on a routine action is one yes/no, whatever its subject.
+# A question that opens on a routine action is one yes/no, unless it points at the
+# laid-out plan ("Ship the rollout plan below?", "Deploy it in these 4 stages?").
 _ROUTINE_ASK_RE = re.compile(
     r"^[\s>*_#-]*(?:your\s+move[*_\s]*:[*_\s]*)?"
-    r"(?:merge|push|send|book|deploy|ship|archive|publish|post|queue|delete|close)\b",
+    r"(?:merge|push|send|book|deploy|ship|archive|publish|post|queue|delete|close)\b"
+    r"(?!.*\b(?:below|above|these|following|as follows|plan|steps|stages|phases)\b)",
     re.IGNORECASE,
 )
 PREMORTEM_MIN_CHARS = 400
@@ -1233,14 +1235,16 @@ _CHANGED_LABEL_RE = re.compile(
 
 def _changed_block(lines):
     """Indexes of the Changed block: its label to the next label, blank line or plain
-    "Heading:" line, since content asked for comes after Changed."""
+    plan heading ("Design:"), since content asked for comes after Changed."""
     for i, ln in enumerate(lines):
         if _CHANGED_LABEL_RE.match(ln):
             end = i + 1
             while end < len(lines) and lines[end].strip():
                 nxt = lines[end]
                 if _LABEL_LINE_RE.match(nxt) or (
-                    nxt.rstrip().endswith(":") and not _LIST_ITEM_RE.match(nxt)
+                    nxt.rstrip().endswith(":")
+                    and not _LIST_ITEM_RE.match(nxt)
+                    and _PLAN_RE.search(nxt)
                 ):
                     break
                 end += 1
