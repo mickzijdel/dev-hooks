@@ -1217,6 +1217,12 @@ _PLAN_RE = re.compile(
     re.IGNORECASE,
 )
 _LIST_ITEM_RE = re.compile(r"^\s*(?:\d+[.)]|[-*+])\s+\S")
+# A question that opens on a routine action is one yes/no, whatever its subject.
+_ROUTINE_ASK_RE = re.compile(
+    r"^[\s>*_#-]*(?:your\s+move[*_\s]*:[*_\s]*)?"
+    r"(?:merge|push|send|book|deploy|ship|archive|publish|post|queue|delete|close)\b",
+    re.IGNORECASE,
+)
 PREMORTEM_MIN_CHARS = 400
 
 
@@ -1226,13 +1232,16 @@ _CHANGED_LABEL_RE = re.compile(
 
 
 def _changed_block(lines):
-    """Indexes of the Changed block: its label to the next label or blank line, since
-    content asked for comes after Changed."""
+    """Indexes of the Changed block: its label to the next label, blank line or plain
+    "Heading:" line, since content asked for comes after Changed."""
     for i, ln in enumerate(lines):
         if _CHANGED_LABEL_RE.match(ln):
             end = i + 1
             while end < len(lines) and lines[end].strip():
-                if _LABEL_LINE_RE.match(lines[end]):
+                nxt = lines[end]
+                if _LABEL_LINE_RE.match(nxt) or (
+                    nxt.rstrip().endswith(":") and not _LIST_ITEM_RE.match(nxt)
+                ):
                     break
                 end += 1
             return set(range(i, end))
@@ -1256,17 +1265,23 @@ def premortem_ask(text):
         if i not in changed and not ln.lstrip().startswith((">", "|"))
     ]
     body = "\n".join(lines)
+    move = your_move_block(body)
     ask = _QUOTED_RE.sub(
-        "",
-        your_move_block(body)
-        or "\n".join([ln for ln in lines if ln.strip()][-CLOSING_LINES:]),
+        "", move or "\n".join([ln for ln in lines if ln.strip()][-CLOSING_LINES:])
     )
-    batch = _BATCH_RE.search(ask)
-    if batch:
-        return f'a batch of decisions ("{batch.group(0)}")'
-    questions = [ln for ln in ask.splitlines() if "?" in ln]
-    plan = next((m for q in questions if (m := _PLAN_RE.search(q))), None)
     items = sum(1 for ln in lines if _LIST_ITEM_RE.match(ln))
+    batch = _BATCH_RE.search(ask)
+    # Without a Your move block, "three questions" in the last lines is often a report.
+    if (
+        batch
+        and items >= 2
+        and (move or re.search(r"asks|decisions", batch[0], re.IGNORECASE))
+    ):
+        return f'a batch of decisions ("{batch.group(0)}")'
+    questions = [
+        ln for ln in ask.splitlines() if "?" in ln and not _ROUTINE_ASK_RE.match(ln)
+    ]
+    plan = next((m for q in questions if (m := _PLAN_RE.search(q))), None)
     if plan and items >= 3 and _YES_ASK_RE.search(body):
         return f"a {plan.group(0).lower()} with {items} points"
     return ""

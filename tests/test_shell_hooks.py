@@ -7271,6 +7271,10 @@ _PM_STEPS = "\n".join(
         # The plan the person asked for comes after Changed.
         "**Your move:** Approve the migration plan below?\n**Recommend:** Yes.\n"
         + f"**Changed:** drafted the plan.\n\nThe plan:\n{_PM_STEPS}",
+        # A plan heading right under the Changed bullets, with no blank line.
+        "**Your move:** Approve the design?\n**Recommend:** Yes.\n"
+        + "**Changed:**\n- drafted it from the intake notes\nDesign:\n"
+        + _PM_STEPS,
         # Batch items written as tasks, with no question mark.
         "**Your move:** Three asks; yes to all clears them.\n"
         + "\n".join(f"{i}. Run `sync --org {i}`. Recommend: yes." for i in range(1, 4))
@@ -7306,6 +7310,17 @@ def test_premortem_fires_on_a_plan_or_batch_for_a_yes(tmp_path, last):
         + "\n".join(f"- fixed bug {i} in the parser" for i in range(6))
         + "\n"
         + "The approach was to reuse the helper. " * 6,
+        # A routine merge whose subject is a plan word, beside a findings list.
+        "**Your move:** Merge the migration PR?\n**Recommend:** Yes.\n"
+        "**Changed:** fixed the review findings.\n\nFindings fixed:\n"
+        + "\n".join(f"{i}. finding {i} in the backfill script" for i in range(1, 4))
+        + "\n"
+        + "The backfill now skips rows it already copied. " * 6,
+        # A number phrase in the last lines of a report with no Your move block.
+        "The parser now handles empty input and the report reads cleanly. "
+        * 6
+        + "\n- fixed the parser\n- added tests\n\n"
+        "I looked at three questions in the issue tracker.\nAll pass.\nDone.",
         # A routine merge beside an unrelated list that names a plan word.
         "**Your move:** Merge the PR into main? I recommend yes.\n"
         "**Changed:** fixed the parser.\n**Proof:**\n- the design screenshot matches\n"
