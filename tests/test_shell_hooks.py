@@ -7204,6 +7204,179 @@ def test_closing_offer_silent_without_a_message(tmp_path):
     assert _closing_offer(tmp_path, None).stdout.strip() == ""
 
 
+# ── premortem-reminder.sh (Stop) ─────────────────────────────────────────────────────
+def _premortem(tmp_path, last, *, lines=None, active=False, **env):
+    transcript = tmp_path / "t.jsonl"
+    lines = _turn(["Read"]) if lines is None else lines
+    transcript.write_text("\n".join(json.dumps(x) for x in lines) + "\n")
+    payload = {"transcript_path": str(transcript), "session_id": "pm"}
+    if last is not None:
+        payload["last_assistant_message"] = last
+    if active:
+        payload["stop_hook_active"] = True
+    overrides = {"CLAUDE_CODE_ENTRYPOINT": None, "DEV_HOOKS_ORCHESTRATED": None}
+    overrides.update(env)
+    return run_hook(
+        "premortem-reminder.sh", stdin=json.dumps(payload), env=base_env(**overrides)
+    )
+
+
+_PM_BATCH = (
+    "**Your move:** Three asks; yes to all clears them.\n"
+    "1. Move the nightly sync to Minerva first? I recommend yes: it unblocks the TDB "
+    "work and the cron there already runs the same job.\n"
+    "2. Drop the Airtable mirror after one week of parallel runs? I recommend yes; the "
+    "mirror has drifted twice this month.\n"
+    "3. Keep the old webhook live until January? I recommend no, since nothing reads "
+    "it and it doubles the load on the intake route.\n"
+    "**Changed:** nothing yet; this is the plan."
+)
+_PM_PLAN = (
+    "Here is the migration plan for the intake form. The design keeps the old route "
+    "running while the new one fills, so headhunters see no gap.\n\n"
+    "1. Add the new table and backfill it from the old one.\n"
+    "2. Write to both tables for a week and compare the rows each night.\n"
+    "3. Switch reads to the new table behind a flag.\n"
+    "4. Remove the old table once a week passes with no diff.\n\n"
+    "**Your move:** Go ahead with this plan?\n**Recommend:** Yes. Each step can be "
+    "rolled back until step 4."
+)
+_PM_RAN = {
+    "type": "assistant",
+    "message": {
+        "role": "assistant",
+        "content": [
+            {
+                "type": "tool_use",
+                "id": "pm",
+                "name": "Skill",
+                "input": {"skill": "thinking-tools:premortem"},
+            }
+        ],
+    },
+}
+
+
+_PM_STEPS = "\n".join(
+    f"{i}. Step {i}: move the intake rows for org group {i} and compare them nightly."
+    for i in range(1, 5)
+)
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        _PM_BATCH,
+        _PM_PLAN,
+        # The plan the person asked for comes after Changed.
+        "**Your move:** Approve the migration plan below?\n**Recommend:** Yes.\n"
+        + f"**Changed:** drafted the plan.\n\nThe plan:\n{_PM_STEPS}",
+        # A plan heading right under the Changed bullets, with no blank line.
+        "**Your move:** Approve the design?\n**Recommend:** Yes.\n"
+        + "**Changed:**\n- drafted it from the intake notes\nDesign:\n"
+        + _PM_STEPS,
+        # A routine verb that puts the laid-out plan up for a yes.
+        "**Your move:** Ship the rollout plan below? I recommend yes.\n\n"
+        "Each org group moves on its own night, so a bad night stops one group.\n"
+        + _PM_STEPS,
+        # Batch items written as tasks, with no question mark.
+        "**Your move:** Three asks; yes to all clears them.\n"
+        + "\n".join(f"{i}. Run `sync --org {i}`. Recommend: yes." for i in range(1, 4))
+        + "\n**Changed:** nothing yet. "
+        + "The sync covers every org group and its rows. " * 6,
+        # The yes-shaped word sits on its own Recommend line.
+        "**Your move:** Build the rollout as laid out below?\n**Recommend:** Yes.\n\n"
+        "Each org group moves on its own night, so a bad night stops one group.\n"
+        + _PM_STEPS,
+    ],
+)
+def test_premortem_fires_on_a_plan_or_batch_for_a_yes(tmp_path, last):
+    r = _premortem(tmp_path, last)
+    assert stop_blocked(r)
+    reason = _reason(r)
+    assert reason.startswith("[premortem]")
+    assert "thinking-tools:premortem" in reason
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        # A status report: no question for the person, a long Changed list.
+        "**Your move:** nothing.\n**Changed:** the migration plan landed in three steps:\n"
+        + "\n".join(
+            f"- step {i}: done and checked against the design doc" for i in range(6)
+        )
+        + "\n"
+        + "All tests pass and the rollout is complete. " * 4,
+        # A single routine ask, however long the report around it.
+        "**Your move:** Merge the branch into main?\n**Recommend:** Yes. CI passed.\n"
+        "**Changed:**\n"
+        + "\n".join(f"- fixed bug {i} in the parser" for i in range(6))
+        + "\n"
+        + "The approach was to reuse the helper. " * 6,
+        # A routine merge whose subject is a plan word, beside a findings list.
+        "**Your move:** Merge the migration PR?\n**Recommend:** Yes.\n"
+        "**Changed:** fixed the review findings.\n\nFindings fixed:\n"
+        + "\n".join(f"{i}. finding {i} in the backfill script" for i in range(1, 4))
+        + "\n"
+        + "The backfill now skips rows it already copied. " * 6,
+        # A setup line inside Changed keeps its bullets in the Changed block.
+        "**Your move:** Approve the approach? I recommend yes.\n"
+        "**Changed:**\nFiles edited:\n- a.py\n- b.py\n- c.py\n"
+        + "The parser now reads empty input without raising. "
+        * 6,
+        # A number phrase in the last lines of a report with no Your move block.
+        "The parser now handles empty input and the report reads cleanly. "
+        * 6
+        + "\n- fixed the parser\n- added tests\n\n"
+        "I looked at three questions in the issue tracker.\nAll pass.\nDone.",
+        # A routine merge beside an unrelated list that names a plan word.
+        "**Your move:** Merge the PR into main? I recommend yes.\n"
+        "**Changed:** fixed the parser.\n**Proof:**\n- the design screenshot matches\n"
+        "- the unit tests pass\n- the lint is clean\n"
+        + "The parser now reads empty input without raising. "
+        * 6,
+        # Short.
+        "Plan: 1. a 2. b 3. c. Go ahead?",
+        # A question that isn't a yes on a plan.
+        "I read the three options in the design doc and the approach section. " * 6
+        + "\n\nWhich of the two layouts do you prefer?",
+        # The plan only sits inside a code block.
+        "The template now reads:\n\n```\n1. plan\n2. plan\n3. plan\nApprove?\n```\n\n"
+        + "Done. " * 80,
+    ],
+)
+def test_premortem_silent_without_a_plan_for_a_yes(tmp_path, last):
+    assert _premortem(tmp_path, last).stdout.strip() == "", last
+
+
+def test_premortem_silent_when_premortem_ran_this_turn(tmp_path):
+    # Transcript lines without timestamps: the turn is found by its opening prompt.
+    lines = _turn(["Read"], prompt="plan it") + [_PM_RAN] + _turn(["Read"])[1:]
+    assert _premortem(tmp_path, _PM_PLAN, lines=lines).stdout.strip() == ""
+
+
+def test_premortem_fires_when_it_ran_only_in_an_earlier_turn(tmp_path):
+    lines = _turn(prompt="plan it") + [_PM_RAN] + _turn(prompt="now the next plan")
+    assert stop_blocked(_premortem(tmp_path, _PM_BATCH, lines=lines))
+
+
+def test_premortem_blocks_once_per_natural_stop(tmp_path):
+    assert stop_blocked(_premortem(tmp_path, _PM_PLAN))
+    # The reply that block forced is not checked again, so it can't loop.
+    assert _premortem(tmp_path, _PM_PLAN, active=True).stdout.strip() == ""
+    # The next natural stop re-arms it.
+    assert stop_blocked(_premortem(tmp_path, _PM_PLAN))
+
+
+def test_premortem_silent_when_opted_out_or_headless(tmp_path):
+    assert (
+        _premortem(tmp_path, _PM_PLAN, DEV_HOOKS_PREMORTEM="false").stdout.strip() == ""
+    )
+    r = _premortem(tmp_path, _PM_PLAN, CLAUDE_CODE_ENTRYPOINT="sdk-cli")
+    assert r.stdout.strip() == ""
+
+
 def _emit_stop(lib, fn, **env):
     overrides = {"CLAUDE_CODE_ENTRYPOINT": None, "DEV_HOOKS_ORCHESTRATED": None}
     overrides.update(env)

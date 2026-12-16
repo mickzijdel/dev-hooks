@@ -660,34 +660,62 @@ def transcript_invoked(transcript_path, needles, sentinel=None, since=None):
     # agent:<word> matches an Agent/Task description naming <word> as its job; subagent
     # reviews run as general-purpose agents with no review skill or type
     needles, agent_res = _split_needles(needles)
-
-    def hit(value):
-        return isinstance(value, str) and any(n in value for n in needles)
-
     for line in _transcript_lines(transcript_path):
         if sentinel and sentinel in line:
             return True
         if since is not None and (_line_epoch(line) or 0) < since:
             continue
-        # Slash-command marker: the needle must sit INSIDE <command-name>…</command-name>,
-        # not merely somewhere on the same line. A transcript line is often a whole API
-        # request: the Skill tool's own schema documents "<command-name> block" and the
-        # skill listing names every installed skill, so "both substrings present" matched
-        # in every session and silently pinned the caller to its already-ran branch.
-        for name in _COMMAND_NAME_RE.findall(line):
-            if any(n in name for n in needles):
-                return True
-        for block in _tool_use_blocks(line):
-            inp = block.get("input") or {}
-            if hit(inp.get("skill")) or hit(inp.get("subagent_type")):
-                return True
-            if block.get("name") in ("Agent", "Task"):
-                desc = str(inp.get("description") or "")
-                if not _AGENT_DOER_RE.match(desc) and any(
-                    r.search(desc) for r in agent_res
-                ):
-                    return True
+        if _line_invokes(line, needles, agent_res):
+            return True
     return False
+
+
+def _line_invokes(line, needles, agent_res):
+    """Whether one transcript line invokes a needle (see transcript_invoked)."""
+
+    def hit(value):
+        return isinstance(value, str) and any(n in value for n in needles)
+
+    # Slash-command marker: the needle must sit INSIDE <command-name>…</command-name>,
+    # not merely somewhere on the same line. A transcript line is often a whole API
+    # request: the Skill tool's own schema documents "<command-name> block" and the
+    # skill listing names every installed skill, so "both substrings present" matched
+    # in every session and silently pinned the caller to its already-ran branch.
+    for name in _COMMAND_NAME_RE.findall(line):
+        if any(n in name for n in needles):
+            return True
+    for block in _tool_use_blocks(line):
+        inp = block.get("input") or {}
+        if hit(inp.get("skill")) or hit(inp.get("subagent_type")):
+            return True
+        if block.get("name") in ("Agent", "Task"):
+            desc = str(inp.get("description") or "")
+            if not _AGENT_DOER_RE.match(desc) and any(
+                r.search(desc) for r in agent_res
+            ):
+                return True
+    return False
+
+
+def turn_invoked(transcript_path, facts_path, *needles):
+    """Whether a needle ran in the current turn: a transcript walk that resets at each
+    turn-opening prompt, needing no timestamps, plus the mod's facts (subagents) from
+    the opening prompt's time when it has one. Prints 1 or 0."""
+    split, agent_res = _split_needles(needles)
+    ran, start = False, None
+    for line in _transcript_lines(transcript_path):
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(rec, dict) and _opens_turn(rec):
+            start = session_start_epoch(rec.get("timestamp"))
+            ran = _line_invokes(line, split, agent_res)
+        elif _line_invokes(line, split, agent_res):
+            ran = True
+    if not ran and facts_path and start is not None:
+        ran = facts_invoked(facts_path, needles, since=start)
+    print(1 if ran else 0)
 
 
 # ── Script-library helpers ──────────────────────────────────────────────────────────
@@ -1169,6 +1197,98 @@ def handoff_signals(text, *names):
         found.append("a code block")
     found += [n for n in names if n and re.search(rf"\b{re.escape(n)}\b", block)]
     return found
+
+
+# ── Premortem before a plan goes to the person for a yes (Stop) ──────────────────
+_NUMBER_WORDS = r"\d+|two|three|four|five|six|seven|eight|nine|ten|several"
+_BATCH_RE = re.compile(
+    rf"\b(?:{_NUMBER_WORDS})\s+(?:open\s+)?(?:asks|decisions|choices|questions)\b",
+    re.IGNORECASE,
+)
+_YES_ASK_RE = re.compile(
+    r"\byes to (?:all|both|each)\b|\brecommend:|\bi recommend\b"
+    r"|\b(?:approve|sign off|go-?ahead|green-?light|go ahead|proceed|good to go"
+    r"|start (?:on|with)|go with|agree)\b",
+    re.IGNORECASE,
+)
+_PLAN_RE = re.compile(
+    r"\b(?:plan|design|approach|architecture|migration|rollout|proposal|strategy"
+    r"|phases?|stages?|options?)\b",
+    re.IGNORECASE,
+)
+_LIST_ITEM_RE = re.compile(r"^\s*(?:\d+[.)]|[-*+])\s+\S")
+# A question that opens on a routine action is one yes/no, unless it points at the
+# laid-out plan ("Ship the rollout plan below?", "Deploy it in these 4 stages?").
+_ROUTINE_ASK_RE = re.compile(
+    r"^[\s>*_#-]*(?:your\s+move[*_\s]*:[*_\s]*)?"
+    r"(?:merge|push|send|book|deploy|ship|archive|publish|post|queue|delete|close)\b"
+    r"(?!.*\b(?:below|above|these|following|as follows|plan|steps|stages|phases)\b)",
+    re.IGNORECASE,
+)
+PREMORTEM_MIN_CHARS = 400
+
+
+_CHANGED_LABEL_RE = re.compile(
+    rf"[\s>*_|#-]*{_END_REPORT_LINES['Changed']}[*_\s]*(?::|$)", re.IGNORECASE
+)
+
+
+def _changed_block(lines):
+    """Indexes of the Changed block: its label to the next label, blank line or plain
+    plan heading ("Design:"), since content asked for comes after Changed."""
+    for i, ln in enumerate(lines):
+        if _CHANGED_LABEL_RE.match(ln):
+            end = i + 1
+            while end < len(lines) and lines[end].strip():
+                nxt = lines[end]
+                if _LABEL_LINE_RE.match(nxt) or (
+                    nxt.rstrip().endswith(":")
+                    and not _LIST_ITEM_RE.match(nxt)
+                    and _PLAN_RE.search(nxt)
+                ):
+                    break
+                end += 1
+            return set(range(i, end))
+    return set()
+
+
+def premortem_ask(text):
+    """Why `text` puts a non-trivial plan, design or batch of decisions to the person
+    for a yes ("" when it doesn't): a batch of asks ("Three asks") in the ask, or a
+    question naming a plan word, three or more list items and a yes-shaped word. The ask
+    is the Your move block, else the last lines. Code blocks, quotes and the Changed
+    block don't count."""
+    prose = _CODE_FENCE_RE.sub("", text)
+    if len(prose.strip()) < PREMORTEM_MIN_CHARS:
+        return ""
+    all_lines = prose.splitlines()
+    changed = _changed_block(all_lines)
+    lines = [
+        ln
+        for i, ln in enumerate(all_lines)
+        if i not in changed and not ln.lstrip().startswith((">", "|"))
+    ]
+    body = "\n".join(lines)
+    move = your_move_block(body)
+    ask = _QUOTED_RE.sub(
+        "", move or "\n".join([ln for ln in lines if ln.strip()][-CLOSING_LINES:])
+    )
+    items = sum(1 for ln in lines if _LIST_ITEM_RE.match(ln))
+    batch = _BATCH_RE.search(ask)
+    # Without a Your move block, "three questions" in the last lines is often a report.
+    if (
+        batch
+        and items >= 2
+        and (move or re.search(r"asks|decisions", batch[0], re.IGNORECASE))
+    ):
+        return f'a batch of decisions ("{batch.group(0)}")'
+    questions = [
+        ln for ln in ask.splitlines() if "?" in ln and not _ROUTINE_ASK_RE.match(ln)
+    ]
+    plan = next((m for q in questions if (m := _PLAN_RE.search(q))), None)
+    if plan and items >= 3 and _YES_ASK_RE.search(body):
+        return f"a {plan.group(0).lower()} with {items} points"
+    return ""
 
 
 def last_message_check(payload_path, check, *args):
