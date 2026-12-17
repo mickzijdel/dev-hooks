@@ -33,27 +33,46 @@ ask in view: `y` or `n` for a go-ahead, a digit for a choice, `r` to answer in w
 
 ## What an ask is
 
-At the end of each turn the mod reads the reply's `**Your move:**` block with plain code. The
-label must open a line, and a `Brief:` line is left out:
+At the end of each turn the mod reads, with plain code, the `## Waiting on Mick` section of the
+session's brief file: the `brief-<topic>.md` (or `brief.md`) in its scratchpad or the `.claude/briefs/*.md` file it last
+wrote with Write or Edit. One numbered line is one ask; its sub-bullets carry the
+recommendation, the options, what it blocks and how to undo it:
 
 ```markdown
-**Your move:** Run the import migration on the rehearsal copy?
-**Recommend:** Yes. This copy is not production.
-**Blocks:** 2 more tasks
-
-**Changed:** The migration script.
-
-**Undo:** Easy. Drop the two columns.
-
-Details (skippable)
-…nothing below this line is read…
+## Waiting on Mick
+1. Merge the branch into main?
+  - Recommend: Yes. Tests pass and the reviewer found nothing.
+  - Undo: easy, revert the merge commit.
+2. Choose where the plugin lives.
+  - Option 1: dev-hooks — every machine gets it.
+  - Option 2: micks-80k-skills — work laptop only.
+  - Recommend: Option 1. Nothing in it is 80k-specific.
+  - Blocks: the install step.
 ```
 
-- No `**Your move:**` block leaves an earlier ask open. A move of "Nothing" closes it.
-- A prompt you type in the session closes its ask. So does the session ending.
+- `- none` under the heading closes the session's ask, and so does a lone short unnumbered item
+  that opens with "none" or "nothing" and has no question mark ("None — all done."). A checked
+  `- [x]` item is done and is not an ask. The same list at the next turn's end keeps the ask as
+  it was (its subject line, its place, a "Not now").
+- Whose section: the one named in the brief's `## Coming up for <name>` heading; else the only
+  `## Waiting on …` heading; else `Waiting on Mick`, `me` or `you`; else all of them merged. Two
+  sections with the chosen heading are both read.
+- One ask is one memo; two or more are a batch, answered item by item. A choice inside a batch
+  can only be answered yes or no; its options show as text.
+- A prompt you type in the session closes its ask until that turn ends; then the brief is read
+  again, so an ask it still lists comes back (with dev-hooks installed, a turn that acted on
+  your reply is told to update the brief). The session ending closes it too. An ask you answered
+  in the pane or with Seen stays closed until the session next writes its brief; after that
+  write, an ask the brief still lists is open again.
+- Two sessions that write the same `.claude/briefs/<topic>.md` both show its asks.
 - An open `AskUserQuestion` dialog is listed too, to be answered in its own session.
+- A session started before the brief carried its asks still ends its reply with a
+  `**Your move:**` block (and `**Changed:**`, `**Undo:**` lines above a "Details (skippable)"
+  line). When its brief has no `## Waiting on Mick` heading, or it has no brief, the mod reads
+  that block instead, as it used to: no block leaves an earlier ask open, and a move of
+  "Nothing" closes it.
 
-The session's reply decides the shape of the memo:
+The ask decides the shape of the memo:
 
 | The move | Kind | You answer with |
 |----------|------|-----------------|
@@ -72,7 +91,9 @@ as `1. Yes 2. No 3. Yes`; an item's own labelled lines stay with that item.
 `label — consequence` and the pane shows the consequence under the label. `**Blocks:**` is
 drawn in coral, and sorts the ask first until its estimate arrives; `**Risk:**`, `**Undo:**`, `**Changed:**`,
 `**Not checked:**` and any other labelled line become fact rows under the answers; a long fact is
-drawn at full width under its label.
+drawn at full width under its label. These labels belong to the old reply block: from the brief,
+an ask carries only Recommend, Option N, Blocks and Undo, so no `Kind`, `Risk` or other fact
+row shows.
 
 ## What the pane does
 
@@ -95,7 +116,7 @@ drawn at full width under its label.
   `## Coming up for Mick` section gets a block: its name, the step it is on ("step 3 of 5"), and
   each item it expects to need you for, soonest first (`now` in coral, then rough times such as
   `~2h` or `tomorrow`, then times it cannot read). A session with nothing coming up is one muted
-  line. The brief is the file a session last wrote with Write or Edit as `brief*.md` in its
+  line. The brief is the file a session last wrote with Write or Edit as `brief-<topic>.md` (or `brief.md`) in its
   scratchpad or any `.md` in a repo's `.claude/briefs/`, the same rule the dev-hooks session-status
   pane uses. Its items are written `- <when>: <what> — <trigger>`, or `- none`.
 

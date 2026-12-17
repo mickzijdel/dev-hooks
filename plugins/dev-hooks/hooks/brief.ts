@@ -12,9 +12,20 @@
 //   ## Coming up for Mick
 //   - ~1h: review the diff — after the reviewer subagent ends
 //   - none
+//   ## Waiting on Mick
+//   1. Merge the branch into main?
+//     - Recommend: Yes. Tests pass and the reviewer found nothing.
+//     - Undo: easy, revert the merge commit.
+//   2. Choose where the plugin lives.
+//     - Option 1: dev-hooks — every machine gets it.
+//     - Recommend: Option 1. Nothing in it is 80k-specific.
+//     - Blocks: the install step.
+//   (or `- none`). The brief is where a session keeps its status (State now) and its asks:
+//   the session-status and Asks panes read them from here, not from the chat.
 
-// brief*.md in a session's scratchpad, or any file in a repo's .claude/briefs/.
-const STATUS_FILE = /\/(?:scratchpad\/brief[^/]*|\.claude\/briefs\/[^/]+)\.md$/
+// brief.md or brief-<topic>.md in a session's scratchpad, or any .md right under a repo's
+// .claude/briefs/. hook_helpers.BRIEF_FILE_RE copies it, pinned by test_status_pane_parity.py.
+const STATUS_FILE = /\/(?:scratchpad\/brief(?:-[^/]+)?|\.claude\/briefs\/[^/]+)\.md$/
 
 export const isStatusFile = (path: string): boolean => STATUS_FILE.test(path)
 
@@ -36,14 +47,40 @@ const BARE_OWNER = /^(mick|wait|waiting)$/i
 const ROUGH_TIME = /\s*\((~[^)]*)\)\s*$/
 const NONE = /^(?:none|nothing)(?:\s.*)?\.?$/i
 
-const strip = (text: string) => text.replace(/\*\*|__/g, '').trim()
+// Emphasis markers go; inside inline code they are the command's own (`rg -g '**/*.md'`).
+const strip = (text: string) =>
+  text
+    .split(/(`[^`]*`)/)
+    .map((part, i) => (i % 2 === 1 ? part : part.replace(/\*\*|__/g, '')))
+    .join('')
+    .trim()
 
-const bounds = (lines: string[], name: RegExp): [number, number] | null => {
-  const start = lines.findIndex(line => name.test(strip(HEADING.exec(line)?.[1] ?? '')))
-  if (start < 0) return null
-  const end = lines.findIndex((line, i) => i > start && HEADING.test(line))
-  return [start, end < 0 ? lines.length : end]
+export const FENCE = /^\s*(?:```|~~~)/
+// "```bash ls```" opens and closes on one line, so it leaves the fence state alone.
+const ONE_LINE_FENCE = /^\s*(```|~~~).*\S.*\1\s*$/
+export const togglesFence = (line: string) => FENCE.test(line) && !ONE_LINE_FENCE.test(line)
+
+// A `#` line inside a fenced block (a shell comment in a command for Mick) is no heading.
+const headings = (lines: string[]): boolean[] => {
+  let fenced = false
+  return lines.map(line => {
+    if (togglesFence(line)) fenced = !fenced
+    return !fenced && HEADING.test(line)
+  })
 }
+
+// Every section `name` matches, as [heading line, end] with its heading's text.
+const allBounds = (lines: string[], name: RegExp): { title: string; at: [number, number] }[] => {
+  const isHeading = headings(lines)
+  return lines.flatMap((line, i) => {
+    const title = isHeading[i] ? strip(HEADING.exec(line)?.[1] ?? '') : ''
+    if (!isHeading[i] || !name.test(title)) return []
+    const end = isHeading.findIndex((h, j) => j > i && h)
+    return [{ title, at: [i, end < 0 ? lines.length : end] as [number, number] }]
+  })
+}
+
+const bounds = (lines: string[], name: RegExp): [number, number] | null => allBounds(lines, name)[0]?.at ?? null
 
 /** The lines under the first heading `name` matches, up to the next heading. Null when there is none. */
 export const sectionLines = (text: string, name: RegExp): string[] | null => {
@@ -62,6 +99,41 @@ export const withoutSection = (text: string, name: RegExp): string => {
 
 export const PATH_HEADING = /^path$/i
 export const COMING_HEADING = /^coming up(?: for \S+)?$/i
+export const STATE_HEADING = /^state now$/i
+export const WAITING_HEADING = /^waiting on\b/i
+
+const COMING_FOR = /^coming up for (\S+)$/i
+const OWN_WAITING = /^waiting on (?:mick|me|you)\b/i
+const escaped = (word: string) => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * Which "Waiting on …" sections are the person's: the one named in the brief's "Coming up for <name>" heading; else
+ * the only one; else "Waiting on Mick|me|you"; else all of them (a visible wrong ask beats a silently dropped one).
+ * hook_helpers.waiting_section applies the same rule, pinned by tests/waiting-cases.ts.
+ */
+const waitingBounds = (lines: string[]): [number, number][] => {
+  const all = allBounds(lines, WAITING_HEADING)
+  const person = allBounds(lines, COMING_HEADING).map(c => COMING_FOR.exec(c.title)?.[1]).find(Boolean)
+  const named = person ? all.filter(s => new RegExp(`^waiting on ${escaped(person)}\\b`, 'i').test(s.title)) : []
+  const own = all.filter(s => OWN_WAITING.test(s.title))
+  // Two sections under the same heading are both read: a brief that asks twice still asks.
+  const chosen = named.length > 0 ? named : all.length <= 1 ? all : own.length > 0 ? own : all
+  return chosen.map(s => s.at)
+}
+
+/** The lines of the person's Waiting on section(s); null when the brief has none. */
+export const waitingLines = (text: string): string[] | null => {
+  const lines = text.split(LINES)
+  const at = waitingBounds(lines)
+  return at.length > 0 ? at.flatMap(([start, end]) => lines.slice(start + 1, end)) : null
+}
+
+/** The text without the person's Waiting on section(s). */
+export const withoutWaiting = (text: string): string => {
+  const lines = text.split(LINES)
+  const drop = new Set(waitingBounds(lines).flatMap(([start, end]) => lines.slice(start, end).map((_, k) => start + k)))
+  return drop.size === 0 ? text : lines.filter((_, i) => !drop.has(i)).join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}
 
 /** The section's entries: each top-level bullet or line, with the indented lines under it folded in. */
 const entries = (lines: string[]): { text: string; isBullet: boolean }[] => {
@@ -144,6 +216,106 @@ export const parseComingUp = (text: string): Upcoming[] | null => {
     })
   }
   return items
+}
+
+/** The brief's State now, as written. Null when the brief has no such section. */
+export const parseStateNow = (text: string): string | null => {
+  const lines = sectionLines(text, STATE_HEADING)
+  return lines ? lines.join('\n').trim() : null
+}
+
+export type WaitingOption = { number: number; label: string; what: string }
+/** One ask of Waiting on Mick: its numbered line, and the keyed sub-bullets under it. */
+export type WaitingAsk = {
+  text: string
+  options: WaitingOption[]
+  recommend?: string
+  blocks?: string
+  undo?: string
+  /** Sub-lines under the ask that carry no key the format names. */
+  notes: string[]
+}
+
+const NUMBERED = /^(\d{1,2})[.)]\s+(.*)$/
+const SUB_BULLET = /^[-*+]\s+(.*)$/
+// A whole line of "none" is passed over; a lone short unnumbered item opening with it ("None — all done.") empties
+// the list. One that asks something ("Nothing merges until you approve the PR — approve?") is an ask, and so is
+// "Nothing else blocks, but approve the deploy?" beside other asks. hook_helpers.waiting_has_asks mirrors this.
+const NOTHING_WAITS = /^(?:none|nothing(?: waits)?)\.?$/i
+const SAYS_NONE = /^(?:none|nothing)\b/i
+const SAYS_NONE_WORDS = 6
+const saysNone = (item: string) =>
+  SAYS_NONE.test(item) && !item.includes('?') && item.split(/\s+/).length <= SAYS_NONE_WORDS
+const CHECKBOX = /^\[[ xX]\]\s+/
+const CHECKED = /^\[[xX]\]\s+/
+const indentOf = (line: string) => line.length - line.trimStart().length
+// "Recommend: Yes.", "**Recommend:** Yes." (bold is gone by now), "Option 1: dev-hooks — every machine".
+const ASK_KEY = /^(recommend(?:ed|ation)?|blocks?|undo|option\s*(\d{1,2}))\s*:\s*(.*)$/i
+const OPTION_CUT = /\s+(?:—|–|--?)\s+/
+
+const keyed = (ask: WaitingAsk, key: RegExpExecArray) => {
+  const name = (key[1] ?? '').toLowerCase()
+  const value = (key[3] ?? '').trim()
+  if (key[2]) {
+    const cut = OPTION_CUT.exec(value)
+    const label = cut ? value.slice(0, cut.index).trim() : value
+    ask.options.push({ number: Number(key[2]), label, what: cut ? value.slice(cut.index + cut[0].length).trim() : '' })
+  } else if (name.startsWith('recommend')) ask.recommend = value
+  else if (name.startsWith('block')) ask.blocks = value
+  else ask.undo = value
+}
+
+/**
+ * The brief's Waiting on Mick asks, in order. Null when the brief has no such section; empty when it says none.
+ * Read loosely: a line indented past the asks' own numbers is a sub-line, `-` or `*` bullets, bold or plain keys, a
+ * numbered sub-line is an option, and a key line at the start of the line still belongs to the ask above it. A
+ * top-level bullet that is no key is an ask of its own; its `[ ]` checkbox goes, and a checked `[x]` item is done,
+ * so it and its sub-lines are passed over. Lines inside a fenced block are notes of the ask above. An unnumbered key
+ * line before any ask is passed over, and a lone short item that opens with "none" or "nothing" and asks nothing
+ * ("None — all done.") says nothing waits. The section is the person's, by waitingLines' rule.
+ */
+export const parseWaiting = (text: string): WaitingAsk[] | null => {
+  const lines = waitingLines(text)
+  if (!lines) return null
+  const asks: WaitingAsk[] = []
+  // The asks' own numbers sit at the first numbered line's indent (markdown allows up to three spaces).
+  let top: number | undefined
+  let fenced = false
+  let none = false
+  let checked = false
+  for (const line of lines) {
+    if (!line.trim()) continue
+    const last = asks.at(-1)
+    if (togglesFence(line)) fenced = !fenced
+    if (FENCE.test(line) || fenced) {
+      last?.notes.push(line.trim())
+      continue
+    }
+    const body = strip(line.trim())
+    const number = NUMBERED.exec(body)
+    const isTop = indentOf(line) <= (top ?? 3)
+    if (number && isTop) top ??= indentOf(line)
+    const numbered = number && isTop ? number : null
+    const raw = numbered ? (numbered[2] ?? '') : (SUB_BULLET.exec(body)?.[1] ?? body)
+    const inner = raw.replace(CHECKBOX, '')
+    const key = ASK_KEY.exec(inner)
+    const sub = !numbered && (key || !isTop || !SUB_BULLET.test(body))
+    if (sub && checked) continue
+    if (!last && key && !numbered) continue
+    if (last && sub) {
+      if (key) keyed(last, key)
+      // A numbered sub-line is an option: "  1. dev-hooks — every machine".
+      else if (number) keyed(last, ASK_KEY.exec(`Option ${number[1]}: ${number[2] ?? ''}`)!)
+      else last.notes.push(inner)
+      continue
+    }
+    checked = CHECKED.test(raw)
+    if (checked) continue
+    if (!numbered && NOTHING_WAITS.test(inner)) continue
+    if (asks.length === 0) none = !numbered && saysNone(inner)
+    asks.push({ text: inner, options: [], notes: [] })
+  }
+  return asks.length === 1 && none ? [] : asks
 }
 
 const UNITS: [RegExp, number][] = [

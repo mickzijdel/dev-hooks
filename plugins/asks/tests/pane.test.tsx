@@ -225,6 +225,58 @@ test('a reply with no move block, or a slash command, keeps the ask; a move of n
   expect(store.has('ask:mine')).toBe(false)
 })
 
+test('the brief’s Waiting on Mick is the ask and wins over the reply; - none clears it; no section falls back', async ($, on) => {
+  const store = engine(on, new Map<string, unknown>([['brief:mine', { session: 'mine', path: '/s/scratchpad/brief-x.md' }]]))
+  let brief = '## Waiting on Mick\n1. Merge the branch into main?\n  - Recommend: Yes. Tests pass.\n'
+  on('fs.read', () => ({ value: brief }))
+  on('tool.call', () => ({ result: {} }))
+
+  await turnEnds($, 'Merged nothing yet.\n\n**Your move:** Choose A or B.')
+  const first = store.get('ask:mine') as Ask
+  expect(first.move).toBe('Merge the branch into main?\n\n**Recommend:** Yes. Tests pass.')
+  // The same list at the next turn's end keeps the ask as it was recorded.
+  await turnEnds($, 'Still waiting.')
+  expect((store.get('ask:mine') as Ask).at).toBe(first.at)
+
+  // A typed prompt clears the ask, and the turn's end reads it again from the brief: typing
+  // is not an answer the pane can trust (it may be about something else).
+  await $.prompt.submit({ text: 'Yes, merge.', origin: { kind: 'composer' }, wait: false })
+  expect(store.has('ask:mine')).toBe(false)
+  expect(store.has('handled:mine')).toBe(false)
+  await turnEnds($, 'Noted.')
+  expect((store.get('ask:mine') as Ask).move).toBe(first.move)
+
+  // An ask answered in the pane stays answered while the brief is not rewritten…
+  store.delete('ask:mine')
+  store.set('handled:mine', { session: 'mine', move: first.move, writes: 0 })
+  await turnEnds($, 'Noted.')
+  expect(store.has('ask:mine')).toBe(false)
+  // …and a rewritten brief that still lists it, or asks it again, makes it live again.
+  await $.tool.call({ tool: 'Write', file_path: '/s/scratchpad/brief-x.md', content: brief })
+  await turnEnds($, 'Asked again.')
+  expect((store.get('ask:mine') as Ask).move).toBe(first.move)
+
+  brief = '## Waiting on Mick\n- none\n'
+  await turnEnds($, '**Your move:** Choose A or B.')
+  expect(store.has('ask:mine')).toBe(false)
+
+  // shortcut: a brief with no Waiting on Mick section leaves the reply's old block in charge.
+  brief = '## State now\nDone.\n'
+  await turnEnds($, '**Your move:** Choose A or B.')
+  expect((store.get('ask:mine') as Ask).move).toBe('Choose A or B.')
+})
+
+test('the store keeps the 40 most recent sessions: older ones lose presence, brief and handled asks', async ($, on) => {
+  const old = new Map<string, unknown>([
+    ...Array.from({ length: 41 }, (_, i) => [`here:s${i}`, { session: `s${i}`, label: `s${i}`, state: 'idle', at: NOW - 1000 + i }] as [string, unknown]),
+    ['brief:s0', { session: 's0', path: '/s0/scratchpad/brief.md' }],
+    ['handled:s0', { session: 's0', move: 'Merge?', writes: 0 }],
+  ])
+  const store = engine(on, old)
+  await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: true })
+  expect([store.has('here:s0'), store.has('brief:s0'), store.has('handled:s0')]).toEqual([false, false, false])
+})
+
 test('a session that ends takes its ask, its presence and its unread messages with it', async ($, on) => {
   const store = engine(
     on,
@@ -552,7 +604,7 @@ test('writing a brief records its path for every pane; another file does not', a
   await $.tool.call({ tool: 'Write', file_path: '/tmp/s/scratchpad/brief-x.md', content: 'x', agentId: 'ag' })
   expect(store.has('brief:mine')).toBe(false)
   await $.tool.call({ tool: 'Edit', file_path: '/work/.claude/briefs/x.md', old_string: 'a', new_string: 'b', replace_all: false })
-  expect(store.get('brief:mine')).toEqual({ session: 'mine', path: '/work/.claude/briefs/x.md' })
+  expect(store.get('brief:mine')).toEqual({ session: 'mine', path: '/work/.claude/briefs/x.md', writes: 1 })
   await $.session.end({ reason: 'other', sessionId: 'mine', resume: undefined as never })
   expect(store.has('brief:mine')).toBe(false)
 })

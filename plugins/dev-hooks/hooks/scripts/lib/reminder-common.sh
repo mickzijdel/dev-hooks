@@ -470,12 +470,13 @@ reminder_emit_note() {
 }
 
 # Closes every Stop reason: the reply to a Stop hook is Claude's last message, so it has to
-# be the end report again. Copied into voice-common.sh and register.tsx (which adds it once
-# to its merged block), pinned by test_end_report_footers_match.
-REMINDER_END_REPORT_FOOTER='Whatever the above asks, do it without narrating it, then end with your end report again, written for someone who reads only that message: Your move (every action the person must take, including asks from earlier in this turn, or "nothing"), then Changed (what is different now: files linked, commits, settings, anything sent), and no Status, Done when, Assumed or Not checked labels. Report that work only as what it changed, what it found that needs the person, or what it left undone, one line each in that report: never a clean result, an ask that did not apply, a hook name, why a hook fired, or that it misfired. If doing it changed nothing your end report says, reply with one line saying so instead of repeating the report.'
+# be a closing message again, after the brief is brought up to date. Copied into
+# voice-common.sh and register.tsx (which adds it once to its merged block), pinned by
+# test_end_report_footers_match.
+REMINDER_END_REPORT_FOOTER='Whatever the above asks, do it without narrating it. If doing it changed the state, update the session brief (State now, Path, Waiting on Mick) and reply with a closing message in plain prose, written for someone who reads only that message: what is different now, and each action still waiting on the person, one line each; no fixed labels, and no Status, Assumed or Not checked lists. Report that work only as what it changed, what it found that needs the person, or what it left undone: never a clean result, an ask that did not apply, a hook name, why a hook fired, or that it misfired. If doing it changed nothing, reply with one line saying so.'
 
 # A `claude -p` or Agent SDK run (sdk-cli, sdk-py, sdk-ts), or a nested run, which keeps the
-# entrypoint of the session that started it: nobody reads its end report.
+# entrypoint of the session that started it: nobody reads its closing message.
 reminder_is_headless() {
   case ${CLAUDE_CODE_ENTRYPOINT:-} in
     sdk-*) return 0 ;;

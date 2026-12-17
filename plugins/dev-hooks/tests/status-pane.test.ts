@@ -2,6 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import {
   answerFacts,
+  briefStatus,
   EMPTY_PANE_STATE,
   endsOnQuestion,
   findBrief,
@@ -14,6 +15,7 @@ import {
   parseEndReport,
   plain,
   sinceLabel,
+  summaryFrom,
   typedFrom,
 } from '../hooks/status-pane'
 import type { BackgroundItem, EndReport, StatusPaneState, TurnRecord } from '../hooks/status-pane'
@@ -186,6 +188,41 @@ test('Changed, Not checked and the last thing said come from the latest turn', a
   expect(view(state([turn({ edits: 1, answer: 'I fixed it.\nMore.' })])).lastSaid).toBe('I fixed it.')
 })
 
+test('the brief comes first: Waiting on Mick fills Your move, State now the changes, a briefed turn counts as reported', async () => {
+  const brief = briefStatus(
+    '## State now\nParser done; PR open.\n## Waiting on Mick\n1. Choose where it lives.\n  - Option 1: dev-hooks — all machines\n  - Recommend: Option 1.\n',
+  )
+  // An old report's lines lose to the brief's sections.
+  const old = turn({ edits: 1, briefed: true, report: report({ changed: ['a.py'], yourMove: ['push'] }) })
+  const v = paneView(state([old]), [], NOW, undefined, brief)
+  expect([v.state, v.yourMove, v.changedTitle, v.changed]).toEqual([
+    'waiting',
+    ['Choose where it lives. (1: dev-hooks) Recommend: Option 1.'],
+    'State now',
+    ['Parser done; PR open.'],
+  ])
+  // A work turn that wrote the brief is reported, not "brief not updated"; one that did not is.
+  const none = briefStatus('## State now\nDone.\n## Waiting on Mick\n- none\n')
+  expect(paneView(state([turn({ edits: 1, briefed: true })]), [], NOW, undefined, none).state).toBe('done')
+  expect(paneView(state([turn({ edits: 1 })]), [], NOW, undefined, none).state).toBe('no-report')
+  // An ask in the brief keeps the session waiting after a reply that did no work.
+  expect(paneView(state([turn({ answer: 'Here you go.' })]), [], NOW, undefined, brief).state).toBe('waiting')
+  // No brief sections: the old report's labels, as before.
+  const fallback = paneView(state([old]), [], NOW, undefined, briefStatus('## Path\n- now: x\n'))
+  expect([fallback.yourMove, fallback.changedTitle, fallback.changed]).toEqual([['push'], 'Changed', ['a.py']])
+})
+
+test('a Summarize answer reads as brief sections, else as labelled lines', async () => {
+  expect(summaryFrom('## State now\nBlocked on the key.\n## Waiting on Mick\n1. Paste the key.')).toEqual({
+    status: 'Blocked on the key.',
+    doneWhen: [],
+    changed: ['Blocked on the key.'],
+    notChecked: [],
+    yourMove: ['Paste the key.'],
+  })
+  expect(summaryFrom('Status: Done\nYour move:\n- push')?.yourMove).toEqual(['push'])
+})
+
 test('repo lines say how many commits and whether they were pushed', async () => {
   const repos = [
     { repo: 'dev-hooks', commits: 3, lastCommitAt: T0, lastPushAt: T0 + 1 },
@@ -267,7 +304,9 @@ test('a typed prompt is one the person wrote, not a notification', async () => {
 })
 
 test('a work turn edited a file or made 10 tool calls', async () => {
-  expect([turn({ edits: 1 }), turn({ calls: 10 }), turn({ calls: 9 })].map(isWorkTurn)).toEqual([true, true, false])
+  expect([turn({ edits: 1 }), turn({ calls: 10 }), turn({ calls: 9 })].map(t => isWorkTurn(t))).toEqual([true, true, false])
+  // A long read-only turn in a session with no brief needs none, as end-report-reminder rules.
+  expect([isWorkTurn(turn({ calls: 12 }), false), isWorkTurn(turn({ edits: 1 }), false)]).toEqual([false, true])
 })
 
 test('Stopped names the stopped turn, even when a later turn ran', async () => {

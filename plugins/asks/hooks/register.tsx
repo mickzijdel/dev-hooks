@@ -1,10 +1,20 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, Timer, UiPressArgument } from 'claude-code'
 
-import type { Ask, BriefFile, Coming, PaneView, Presence, Receipt } from '../types'
-import { isStatusFile, parseComingUp, parsePath, position, whenRank } from './brief'
+import type { Ask, BriefFile, Coming, HandledAsk, PaneView, Presence, Receipt } from '../types'
+import { isStatusFile, parseComingUp, parsePath, parseWaiting, position, whenRank } from './brief'
 import { ago, comingOrder, describe, inOrder, type BatchItem, type Described, type Kind } from './describe'
-import { parseAsk, questionText, sessionName, statesMove, titleFrom, topicFrom, topicPrompt } from './parse'
+import {
+  briefMove,
+  parseAsk,
+  questionText,
+  sessionName,
+  statesMove,
+  titleFrom,
+  topicFrom,
+  topicPrompt,
+  type ParsedAsk,
+} from './parse'
 
 const PANE = 'asks'
 const TITLE = 'Asks'
@@ -33,6 +43,12 @@ const sendKey = (session: string) => `send:${session}:`
 const hereKey = (session: string) => `here:${session}`
 /** The session's brief file, as its own copy of the mod saw it written: the same rule the session-status pane uses. */
 const briefKey = (session: string) => `brief:${session}`
+/**
+ * The ask the person last answered (in the pane, by Seen, or by typing while it showed), with the count of brief
+ * writes at that moment. The brief keeps listing it until the session rewrites the file, so the ask stays hidden only
+ * until that next write: after it, an ask the brief still lists is live again.
+ */
+const handledKey = (session: string) => `handled:${session}`
 /** Briefs are read from disk at most this often: every session's poll would read every brief. */
 const BRIEF_MS = 15_000
 
@@ -169,7 +185,9 @@ async function present($: EngineInterface, state: Presence['state']) {
   await $.store.set(hereKey(session), here)
   const all = await stored<Presence>($, 'here:')
   const stale = all.sort((a, b) => b.at - a.at).slice(KEPT_SESSIONS)
-  await Promise.all(stale.flatMap(old => [$.store.delete(hereKey(old.session)), $.store.delete(briefKey(old.session))]))
+  await Promise.all(
+    stale.flatMap(old => [hereKey, briefKey, handledKey].map(key => $.store.delete(key(old.session)))),
+  )
   await refresh($)
 }
 
@@ -306,6 +324,7 @@ function answerText(ask: Ask, text: string): string {
 async function answer($: EngineInterface, ask: Ask, text: string) {
   if (!(await isRead($, ask))) return
   const undo = describe(ask).facts.find(f => f.key === 'UNDO')?.value ?? ''
+  await markHandled($, ask)
   await $.store.delete(askKey(ask.session))
   await send($, ask.session, answerText(ask, text), ask)
   await refresh($)
@@ -317,6 +336,7 @@ async function answer($: EngineInterface, ask: Ask, text: string) {
 /** Clears an ask with nothing sent, as "Seen" on a review. The receipt can put it back. */
 async function seen($: EngineInterface, ask: Ask) {
   if (!(await isRead($, ask))) return
+  await markHandled($, ask)
   await clear($, ask.session)
   pinned = null
   const receipt: Receipt = { session: ask.session, label: ask.label, sent: '', undo: '', cleared: ask }
@@ -333,13 +353,41 @@ async function setAside($: EngineInterface, ask: Ask, isAside: boolean) {
   await patch($, { mode: 'view', focus: isAside ? null : ask.session, receipt: null })
 }
 
-/** Keeps the path of a brief this session wrote, and reads the briefs again at once. */
+const briefWrites = async ($: EngineInterface, session: string): Promise<number> =>
+  ((await $.store.get(briefKey(session))) as BriefFile | undefined)?.writes ?? 0
+
+/** Hides an answered move ask until the session next writes its brief (`handledKey`). */
+async function markHandled($: EngineInterface, ask: Ask) {
+  if (ask.kind !== 'move') return
+  const handled: HandledAsk = { session: ask.session, move: ask.move, writes: await briefWrites($, ask.session) }
+  await $.store.set(handledKey(ask.session), handled)
+}
+
+/** Whether `move` is the ask the person answered, with no brief write since. */
+async function isHandled($: EngineInterface, session: string, move: string): Promise<boolean> {
+  const handled = (await $.store.get(handledKey(session))) as HandledAsk | undefined
+  return handled?.move === move && handled.writes === (await briefWrites($, session))
+}
+
+/** Keeps the path of a brief this session wrote, counts the write, and reads the briefs again at once. */
 async function noteBrief($: EngineInterface, path: string) {
   if (!isStatusFile(path)) return
-  const file: BriefFile = { session: await $.session.id(), path }
+  const session = await $.session.id()
+  const file: BriefFile = { session, path, writes: (await briefWrites($, session)) + 1 }
   await $.store.set(briefKey(file.session), file)
   briefsReadAt = 0
   await refresh($)
+}
+
+/**
+ * The ask this session's brief states under Waiting on Mick: null when it says none, undefined when the session has
+ * written no brief or its brief has no such section.
+ */
+async function briefAsk($: EngineInterface, session: string): Promise<ParsedAsk | null | undefined> {
+  const file = (await $.store.get(briefKey(session))) as BriefFile | undefined
+  const text = file ? ((await $.fs.read(file.path).catch(() => '')) ?? '') : ''
+  const waiting = text ? parseWaiting(text) : null
+  return waiting === null ? undefined : briefMove(waiting)
 }
 
 /** Flips one ask of a batch between yes and no. Nothing is sent until Send. */
@@ -353,6 +401,7 @@ async function flip($: EngineInterface, ask: Ask, number: number) {
 }
 
 async function putBack($: EngineInterface, ask: Ask) {
+  await $.store.delete(handledKey(ask.session))
   await $.store.set(askKey(ask.session), ask)
   await refresh($)
   await patch($, { receipt: null, focus: ask.session })
@@ -361,7 +410,12 @@ async function putBack($: EngineInterface, ask: Ask) {
 /** Removes what a session that has ended left in the store: its ask, its presence and the messages for it. */
 async function forget($: EngineInterface, session: string) {
   const keys = (await $.store.keys()).filter(
-    k => k === askKey(session) || k === hereKey(session) || k === briefKey(session) || k.startsWith(sendKey(session)),
+    k =>
+      k === askKey(session) ||
+      k === hereKey(session) ||
+      k === briefKey(session) ||
+      k === handledKey(session) ||
+      k.startsWith(sendKey(session)),
   )
   await Promise.all(keys.map(k => $.store.delete(k)))
 }
@@ -424,8 +478,10 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // A prompt the person wrote answers whatever this session was waiting for, wherever they wrote it. A slash
-  // command, a notification or another session's message does not.
+  // A prompt the person wrote clears whatever this session was waiting for, wherever they wrote it; the turn's end
+  // reads the brief again, since typing may be about something else (only a pane answer or Seen marks it handled;
+  // end-report-reminder.sh asks the model to drop an ask the turn acted on). A slash command, a notification or
+  // another session's message does not clear it.
   on('prompt.submit', async ($, e, next) => {
     const isPerson = ['composer', 'bridge', 'sdk'].includes(e.origin.kind) && !e.command && !e.isMeta
     if (isPerson) await clear($, await $.session.id()).catch(() => undefined)
@@ -444,10 +500,24 @@ export const register: Register = on => {
     if (e.agentId !== undefined) return r
     await present($, 'idle').catch(() => undefined)
     if (e.reason !== 'answer') return r
-    const parsed = parseAsk(e.answer)
-    if (parsed) await record($, 'move', parsed, e.answer).catch(() => undefined)
-    // A stated move of "nothing" closes the ask. A reply that states no move leaves the ask open.
-    else if (statesMove(e.answer)) await clear($, await $.session.id()).catch(() => undefined)
+    const session = await $.session.id()
+    // The brief's Waiting on Mick is the session's list of asks: `- none` closes the ask, and a list the store
+    // already holds keeps its place, its subject line and its "Not now".
+    const fromBrief = await briefAsk($, session).catch(() => undefined)
+    if (fromBrief === null) await clear($, session).catch(() => undefined)
+    else if (fromBrief) {
+      const held = (await $.store.get(askKey(session))) as Ask | undefined
+      const isHeld = held?.kind === 'move' && held.move === fromBrief.move
+      if (!isHeld && !(await isHandled($, session, fromBrief.move))) await record($, 'move', fromBrief, e.answer).catch(() => undefined)
+    } else {
+      // shortcut: a session started before its brief carried the asks still ends its reply with a "**Your move:**"
+      // block, read here when its brief has no Waiting on Mick section. Sunset: drop this branch, parseAsk and
+      // statesMove once no running session writes the old format (by 2027-01-31).
+      const parsed = parseAsk(e.answer)
+      if (parsed) await record($, 'move', parsed, e.answer).catch(() => undefined)
+      // A stated move of "nothing" closes the ask. A reply that states no move leaves the ask open.
+      else if (statesMove(e.answer)) await clear($, session).catch(() => undefined)
+    }
 
     return r
   })

@@ -339,7 +339,7 @@ fi
 
 # ── Report ────────────────────────────────────────────────────────────────────
 MSG=""
-[ -s "$TMPFILE" ] && MSG="Verification failed. Fix these before finishing. A failure this session didn't cause still counts: don't pass over it; name the check and what fails in your reply, and offer the fix under Your move."$'\n'"$(cat "$TMPFILE")"
+[ -s "$TMPFILE" ] && MSG="Verification failed. Fix these before finishing. A failure this session didn't cause still counts: don't pass over it; name the check and what fails in your reply, and offer the fix as an ask in the brief's Waiting on Mick."$'\n'"$(cat "$TMPFILE")"
 if [ "$SLOW_TESTS" = "1" ]; then
   advisory="The test suite exceeded ${TEST_TIMEOUT}s and was stopped before finishing (the Stop hook is hard-killed at 120s). This suite is likely too slow to run on every stop.
 Recommended: set DEV_HOOKS_VERIFY_TESTS=changed in this repo's .claude/settings.json \"env\" block to run only affected tests, and/or add a fast smoke-test subset (current mode: ${MODE})."

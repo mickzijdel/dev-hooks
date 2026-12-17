@@ -1,10 +1,28 @@
 // The session-status pane's pure half: it reads end reports, briefs and git output, and
 // derives what the pane shows. register.tsx records the session and draws the result.
 import type { BackgroundItem, Brief, EndReport, StatusPaneState, TurnRecord } from '../types'
+import { parseStateNow, parseWaiting, type WaitingAsk } from './brief'
 
 export type { BackgroundItem, Brief, EndReport, RepoCommits, StatusPaneState, TurnEnd, TurnRecord } from '../types'
 
+// What the pane shows from the session's brief file: State now and Waiting on Mick. Each is null
+// when the brief has no such section, and the pane then falls back to the turns' end reports.
+export type BriefStatus = { stateNow: string | null; waiting: WaitingAsk[] | null }
 
+export const briefStatus = (text: string): BriefStatus => ({ stateNow: parseStateNow(text), waiting: parseWaiting(text) })
+
+// One ask as a row of the pane's "Asks for you" list: the ask, its options, the recommendation.
+export const askLine = (a: WaitingAsk): string =>
+  [
+    a.text,
+    ...(a.options.length > 0 ? [`(${a.options.map(o => `${o.number}: ${o.label}`).join('; ')})`] : []),
+    ...(a.recommend ? [`Recommend: ${a.recommend}`] : []),
+  ].join(' ')
+
+// shortcut: the labelled lines below (Changed, Your move, Status, …) are how sessions reported
+// before the brief carried status and asks; they are read only when the brief has no such
+// section. Sunset: drop parseEndReport's labels and endReportMissing once no running session
+// writes them (by 2027-01-31).
 // hook_helpers._END_REPORT_LINES' patterns, pinned by test_status_pane_parity.py.
 export const END_REPORT_LABELS = {
   changed: String.raw`(?:what\s+(?:i\s+)?)?changed`,
@@ -121,7 +139,20 @@ export const parseEndReport = (text: string): EndReport | null => {
   }
 }
 
-// end-report-reminder's check: the Changed / Your move lines `text` lacks.
+// A Summarize answer: the brief sections the fork was asked to write, else labelled lines.
+export const summaryFrom = (text: string): EndReport | null => {
+  const b = briefStatus(text)
+  if (b.stateNow === null && b.waiting === null) return parseEndReport(text)
+  return {
+    ...(b.stateNow ? { status: plain(b.stateNow) } : {}),
+    doneWhen: [],
+    changed: b.stateNow ? [b.stateNow] : [],
+    notChecked: [],
+    ...(b.waiting ? { yourMove: b.waiting.map(askLine) } : {}),
+  }
+}
+
+// The old end-report check: the Changed / Your move lines `text` lacks (see the shortcut above).
 export const endReportMissing = (text: string): string[] => {
   const s = parseSections(text, REPORT_LABELS)
   return [...(s.changed ? [] : ['Changed']), ...(s.yourMove ? [] : ['Your move'])]
@@ -185,6 +216,8 @@ export type PaneView = {
   doneWhen: { text: string; met: boolean | null }[]
   doneWhenNote?: string
   running: string[]
+  // The brief's State now when it has one, else the latest report's Changed lines.
+  changedTitle: 'State now' | 'Changed'
   changed: string[]
   repoLines: string[]
   notChecked: string[]
@@ -221,7 +254,7 @@ const TONE: Record<PaneStateName, PaneTone> = {
 const LABEL: Record<PaneStateName, string> = {
   stopped: 'Stopped',
   waiting: 'Waiting on you',
-  'no-report': 'Turn ended, no end report',
+  'no-report': 'Turn ended, brief not updated',
   working: 'Working',
   running: 'Running',
   done: 'Done',
@@ -250,7 +283,8 @@ export const answerFacts = (answer: string): { lastSaid?: string; asksQuestion: 
 }
 
 // end-report-reminder's rule for a turn that owes a report.
-export const isWorkTurn = (t: TurnRecord): boolean => t.edits > 0 || t.calls >= 10
+// A long read-only turn owes a brief only in a session that keeps one.
+export const isWorkTurn = (t: TurnRecord, hasBrief = true): boolean => t.edits > 0 || (hasBrief && t.calls >= 10)
 
 // The last `cap` turns, and every turn from the last typed one on (so an ask survives any
 // number of notification turns), up to `hardCap`.
@@ -277,17 +311,19 @@ const isBlocked = (r: EndReport | null) => /^blocked/i.test(plain(r?.status ?? '
 // A report whose Your move line was there, even as "nothing".
 const hasMove = (r: EndReport | null): r is EndReport & { yourMove: string[] } => r?.yourMove !== undefined
 
-// null: a later turn's report covers this one, as when a Stop hook's continuation writes it.
-const classify = (t: TurnRecord, later: TurnRecord[]): PaneStateName | null => {
+// null: a later turn's report covers this one, as when a Stop hook's continuation writes it. A
+// turn that wrote the brief reported through it: `asks` is how many asks the brief lists.
+const classify = (t: TurnRecord, later: TurnRecord[], asks: number, hasBrief: boolean): PaneStateName | null => {
   if (t.endedAt === undefined) return t.asking ? 'waiting' : 'working'
   if (t.end === 'error' || t.end === 'refusal') return 'stopped'
   if (t.end === 'aborted') return 'interrupted'
   const r = reportOf(t)
   if (isBlocked(r)) return 'waiting'
   if (hasMove(r)) return r.yourMove.length > 0 || t.asksQuestion ? 'waiting' : 'done'
-  if (later.some(l => hasMove(reportOf(l)))) return null
+  if (t.briefed) return asks > 0 || t.asksQuestion ? 'waiting' : 'done'
+  if (later.some(l => hasMove(reportOf(l)) || l.briefed)) return null
   if (t.asksQuestion) return 'waiting'
-  return isWorkTurn(t) ? 'no-report' : 'replied'
+  return isWorkTurn(t, hasBrief) ? 'no-report' : 'replied'
 }
 
 const movesOf = (t: TurnRecord, cls: PaneStateName | null): string[] => {
@@ -318,7 +354,7 @@ const windowOf = (s: StatusPaneState) => s.turns.slice(Math.max(s.turns.map(t =>
 // The turn the Summarize button answers for: the latest that did work and left no report.
 export const noReportTurn = (s: StatusPaneState): TurnRecord | undefined => {
   const window = windowOf(s)
-  return window.findLast((t, i) => classify(t, window.slice(i + 1)) === 'no-report')
+  return window.findLast((t, i) => classify(t, window.slice(i + 1), 0, s.statusFile !== undefined) === 'no-report')
 }
 
 // When the shown state began: an ask since the turn that made it, not the latest turn.
@@ -334,20 +370,26 @@ const sinceOf = (
   return first ? (first.endedAt ?? first.startedAt) : (window.at(-1)?.endedAt ?? startedAt)
 }
 
+// The states an ask in the brief turns into "Waiting on you": the brief is the source of truth.
+const AT_REST: PaneStateName[] = ['done', 'replied', 'interrupted', 'no-turns']
+
 // summarizing: the turn a Summarize press is answering now (module memory, so a reload
-// mid-fork never leaves the button stuck).
+// mid-fork never leaves the button stuck). brief: what the status file says, read at draw time.
 export const paneView = (
   s: StatusPaneState,
   extraRunning: BackgroundItem[],
   now: number,
   summarizing?: string,
+  brief: BriefStatus = { stateNow: null, waiting: null },
 ): PaneView => {
   const window = windowOf(s)
   const background = [...s.background, ...extraRunning]
-  const perTurn = window.map((t, i) => classify(t, window.slice(i + 1)))
+  const asks = brief.waiting?.length ?? 0
+  const perTurn = window.map((t, i) => classify(t, window.slice(i + 1), asks, s.statusFile !== undefined))
   const classes = perTurn.filter((c): c is PaneStateName => c !== null)
   if (background.length > 0) classes.push('running')
-  const state = ORDER.find(name => classes.includes(name)) ?? 'no-turns'
+  const worst = ORDER.find(name => classes.includes(name)) ?? 'no-turns'
+  const state = asks > 0 && AT_REST.includes(worst) ? 'waiting' : worst
   const reports = window.map(reportOf).filter((r): r is EndReport => r !== null)
   const latest = reports.at(-1)
   const lastTurn = window.at(-1)
@@ -360,7 +402,11 @@ export const paneView = (
   // Only a move the session's own report wrote counts: not a question, a blocked status, or a
   // Summarize answer, which covers one turn.
   const restated = window.findLastIndex(t => !t.summary && (t.report?.yourMove ?? []).length > 0)
-  const moves = perMoves.slice(Math.max(restated, 0)).flat()
+  // A brief with a Waiting on Mick section replaces the reports' moves; a question still open in
+  // the chat stays beside its asks.
+  const moves = brief.waiting
+    ? [...brief.waiting.map(askLine), ...perMoves.flat().filter(m => m === QUESTION_MOVE)]
+    : perMoves.slice(Math.max(restated, 0)).flat()
   const criteria = s.brief?.doneWhen ?? []
   const verdicts = !open && latest && latest.doneWhen.length === criteria.length ? latest.doneWhen.map(verdict) : []
   const ticked = verdicts.length > 0 && verdicts.every(v => v !== null)
@@ -383,7 +429,8 @@ export const paneView = (
       ? { doneWhenNote: latest.doneWhen.join('; ') }
       : {}),
     running: background.map(b => `${b.label} (${age(now - b.since)})`),
-    changed: latest?.changed ?? [],
+    changedTitle: brief.stateNow ? 'State now' : 'Changed',
+    changed: brief.stateNow ? [brief.stateNow] : (latest?.changed ?? []),
     repoLines: s.repos.map(
       r =>
         `${r.repo}: ${r.commits} commit${r.commits === 1 ? '' : 's'}, ${

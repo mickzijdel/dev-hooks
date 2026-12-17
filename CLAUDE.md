@@ -204,8 +204,14 @@ the append path from the prompt path.
 
 The module also draws **the session-status pane** (the `Session-status pane` block of
 `register.tsx`; its pure half, the end-report and brief parsers and the state derivation, is
-`hooks/status-pane.ts`, unit-tested directly). It records each main-loop turn (`turn.start`,
-`turn.complete` with the final message's parsed end report), tool and edit counts per turn, this
+`hooks/status-pane.ts`, unit-tested directly). The session's brief file is the source of status
+and asks: its `## State now` and `## Waiting on Mick` sections (`briefStatus`, read at draw time
+and passed to `paneView`) fill the State now and Asks for you sections, any ask there makes the
+state "Waiting on you", and a turn that wrote the brief (`briefed`, set by the `tool.call` hook)
+counts as reported. The labelled end report (Changed, Your move) is a marked shortcut for
+sessions that predate the brief, read only when the brief has no such section. It records each
+main-loop turn (`turn.start`, `turn.complete` with the final message's parsed old-style end
+report), tool and edit counts per turn, this
 session's commits and pushes from Bash output (`gitDir` in `ci-watch.ts` finds the repo, by its
 main checkout's name), and the Stop input's `background_tasks` and `session_crons`, all in one
 `$.state` value written through the `changePane` queue (tool calls run in parallel). The value is
@@ -214,31 +220,49 @@ value is declined rather than misread. The view reads every turn since the last 
 (`typedFrom`: the origin `prompt.submit` names before `turn.start`, `composer`, `bridge` or `sdk`;
 the text only when no origin arrived), so a notification or scheduled turn can't clear an earlier
 ask, and a later turn's report covers an earlier one that left none (a Stop hook's continuation
-is a turn of its own). Your move comes from the latest report that asks for something (a later "nothing" replaces none).
+is a turn of its own). Without a brief section, the asks come from the latest old-style report that asks for something (a later "nothing" replaces none).
 Report values keep their markdown and are drawn whole with `Markdown`; rules and coloured `Text`
 rows read them through `plain`. It stores a line of each answer (`answerFacts`), never the answer: the
 value is read and written on every tool call. A Write or Edit of a status file (`isStatusFile`:
-`brief*.md` in a scratchpad, or `.claude/briefs/*.md`) stores its path as `statusFile`, and the
-pane reads that file from disk on every draw and shows it whole; a `## Path` section in the
-trial's format is drawn as a step rail instead, above the rest of the file. The brief format
-(which file is a brief, its Path and Coming up sections, rough-time ranks) is `hooks/brief.ts`,
-pure and import-free, and the asks plugin ships a byte-identical copy, pinned by
-`test_asks_reads_briefs_as_the_status_pane_does`: edit both together. Rules learned building it:
+`brief.md` or `brief-<topic>.md` in a scratchpad, or `.claude/briefs/*.md`) stores its path as `statusFile`, and the
+pane reads that file from disk on every draw and shows it, less the sections drawn above it; a
+`## Path` section in the trial's format is drawn as a step rail instead, above the rest of the
+file. The brief format (which file is a brief, its Path, Coming up, State now and Waiting on Mick
+sections, rough-time ranks) is `hooks/brief.ts`, pure and import-free, and the asks plugin ships
+a byte-identical copy, pinned by `test_asks_reads_briefs_as_the_status_pane_does`: edit both
+together. `hook_helpers.BRIEF_FILE_RE` is the Python copy of which file is a brief (end-report
+and handoff read it), pinned by `test_end_report_hook_finds_briefs_as_the_panes_do`. Which
+"Waiting on …" section is the person's (the name in `## Coming up for <name>`, else the only
+one, else Mick/me/you, else all merged) is `waitingLines` in brief.ts and
+`hook_helpers.waiting_section` in Python, both run over `plugins/dev-hooks/tests/waiting-cases.ts` (a JSON literal
+the Python test parses): add a case there when the rule changes. Rules learned building it:
 the engine skips a render hook whose tree holds a `Button` without `onPress`; pane tests mount on
 `terminal` and `vscode` and answer `state.get` with a reader (one `on` per event); the mod runtime
 has no `setTimeout` in its types, and `ui.press` awaits a handler that returns its promise. Its
-label patterns mirror `hook_helpers.end_report_missing`'s, pinned by
+old-style label patterns mirror `hook_helpers.end_report_missing`'s, pinned by
 `tests/test_status_pane_parity.py`. Design and plan: `docs/superpowers/specs/2026-10-25-status-pane-design.md`.
 
 ## The asks mod (`plugins/asks/hooks/register.tsx`)
 
 A plugin of its own, with no skills and no command hooks: `/asks` opens a pane that lists what
-every local session is waiting on the person for. Each session's copy parses its reply's
-`**Your move:**` block at `turn.complete` (`hooks/parse.ts`), and `hooks/describe.ts` derives
-the memo's kind, question, options and fact rows from it by plain code; both are pure and
-unit-tested directly, and `$` stays in `register.tsx`. Its tests are `plugins/asks/tests/`,
-run by `tests/test_mods.py`. It installs without dev-hooks, so it shares no code with the
-session-status pane, which reads the same end report for one session, except a copy of
+every local session is waiting on the person for. At `turn.complete` each session's copy reads
+the `## Waiting on Mick` section of the brief it last wrote (`briefAsk`: `parseWaiting` in
+`hooks/brief.ts`, then `briefMove` in `hooks/parse.ts` writes the asks as the move markdown
+`describe` already reads: one ask, or a batch for two and more), so the memo's rendering did
+not change; `- none` clears the ask, and an unchanged list keeps the stored ask. An ask the
+person answered in the pane (an answer or Seen) is kept as
+`handled:<session>` with the brief's write count at that moment (`writes` on `brief:<session>`,
+counted by `noteBrief`); it is hidden only until the next brief write, after which an ask the
+brief still lists is live again. A typed prompt only clears the ask, and the turn's end reads
+the brief again: typing may be about something else. dev-hooks' `end-report-reminder.sh`
+covers the stale case: a turn that called a tool that does more than read, while the brief it
+last wrote still lists an ask, must write the brief again. `present()` prunes `handled:` with `here:` and `brief:`. A brief with no
+such heading, or no brief, falls back to the reply's old `**Your move:**` block (`parseAsk`, a
+marked shortcut for sessions that predate the brief). `hooks/describe.ts` derives the memo's
+kind, question, options and fact rows by plain code; both are pure and unit-tested directly,
+and `$` stays in `register.tsx`. Its tests are `plugins/asks/tests/`, run by
+`tests/test_mods.py`. It installs without dev-hooks, so it shares no code with the
+session-status pane, which reads the same brief for one session, except a copy of
 `hooks/brief.ts` pinned byte-identical. Rules learned building it:
 - The pane opens unasked at `session.start` and `session.attach` on a docking surface
   (`openPaneUnasked`, without the focus; `ASKS_PANE=false` switches that off), the same rule as the
@@ -402,12 +426,15 @@ session-status pane, which reads the same end report for one session, except a c
   stop, the forced replies checked too but never re-blocked; with `--when-active`), and
   `reminder_emit_stop <msg>` (`{"decision":"block","reason":…}` + exit 0 — Claude keeps working
   and acts on the reason in the same turn). It appends `REMINDER_END_REPORT_FOOTER`: the reply
-  to a Stop hook becomes the last message the person reads, so the footer asks for the end
-  report again (Your move and Changed only, no Status, Done when, Assumed or Not checked labels,
-  per Mick's readable-output trial), with the hook's own work as lines in it, or for one line when that work changed
-  nothing in it (Mick, 2026-10-29: identical reports after every block read as the same message
-  over and over; end-report-reminder passes a one-line reply after this turn's report,
-  `hook_helpers.turn_reported`). Left off under orchestration (the mod
+  to a Stop hook becomes the last message the person reads, so the footer asks Claude, when the
+  hook's work changed the state, to update the session brief (State now, Path, Waiting on Mick:
+  where the panes read status and asks) and reply with a closing message in plain prose with no
+  fixed labels (what is different now, each action still waiting on the person), or for one line
+  when that work changed nothing (Mick, 2026-10-29: identical reports after every block read as
+  the same message over and over). end-report-reminder passes a work turn that wrote a brief file
+  (`hook_helpers.brief_activity`), and counts as work only a file edit other than to the brief,
+  or a long turn in a session that has written a brief; an older session's Changed and Your move lines, or one line after
+  them, pass too (a marked shortcut, `hook_helpers.turn_reported`). Left off under orchestration (the mod
   adds it once) and in a headless run (`reminder_is_headless`: `CLAUDE_CODE_ENTRYPOINT`
   `sdk-*`, i.e. `claude -p` or the Agent SDK, or a nested run); copied into `voice-common.sh` and
   `register.tsx`, pinned by `test_end_report_footers_match`. **Never `continue: false` on Stop**: it halts Claude

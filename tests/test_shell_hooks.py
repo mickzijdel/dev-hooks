@@ -3274,7 +3274,7 @@ def test_verify_work_asks_to_name_a_failure_it_did_not_cause(tmp_path):
     assert stop_blocked(r)
     reason = json.loads(r.stdout)["reason"]
     assert "didn't cause still counts" in reason
-    assert "offer the fix under Your move" in reason
+    assert "offer the fix as an ask in the brief's Waiting on Mick" in reason
 
 
 @requires_python3
@@ -6903,17 +6903,111 @@ def test_end_report_fires_on_an_editing_turn_without_the_report(tmp_path):
     assert stop_blocked(r)
     first = _reason(r).splitlines()[0]
     assert first.startswith("[end-report]")
-    assert "no Changed or Your move line" in first
+    assert "did not update the session brief" in first
+    assert "Waiting on Mick" in first and "plain prose" in first
 
 
-def test_end_report_fires_on_a_long_turn_without_edits(tmp_path):
-    r = _end_report(tmp_path, _turn(["Bash"] * 10), "Research done.")
+def _wrote(path, tool="Write"):
+    return {
+        "type": "assistant",
+        "message": {
+            "role": "assistant",
+            "content": [
+                {
+                    "type": "tool_use",
+                    "id": "b",
+                    "name": tool,
+                    "input": {"file_path": path, "content": "## State now\nx"},
+                }
+            ],
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "path,tool",
+    [
+        ("/tmp/claude-501/s/abc/scratchpad/brief-pane.md", "Write"),
+        ("/repo/.claude/briefs/pane.md", "Edit"),
+    ],
+)
+def test_end_report_passes_when_the_turn_wrote_the_brief(tmp_path, path, tool):
+    r = _end_report(tmp_path, _turn(["Edit"]) + [_wrote(path, tool)], "PR is open.")
+    assert r.stdout.strip() == ""
+
+
+def test_end_report_needs_the_brief_written_this_turn(tmp_path):
+    brief = "/tmp/claude-501/s/abc/scratchpad/brief-pane.md"
+    earlier = _turn(["Edit"], prompt="earlier") + [_wrote(brief)]
+    assert stop_blocked(_end_report(tmp_path, earlier + _turn(["Edit"]), "Done."))
+    # Not a brief: a note in the scratchpad, or a brief written by a subagent.
+    other = _turn(["Edit"]) + [_wrote("/tmp/claude-501/s/abc/scratchpad/notes.md")]
+    assert stop_blocked(_end_report(tmp_path, other, "Done.", session="er2"))
+    sidechain = {**_wrote(brief), "isSidechain": True}
+    r = _end_report(tmp_path, _turn(["Edit"]) + [sidechain], "Done.", session="er3")
+    assert stop_blocked(r)
+    # A write that failed (denied, an Edit that matched nothing) wrote no brief.
+    failed = {
+        "type": "user",
+        "message": {
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": "b", "is_error": True}],
+        },
+    }
+    lines = _turn(["Edit"]) + [_wrote(brief, "Edit"), failed]
+    assert stop_blocked(_end_report(tmp_path, lines, "Done.", session="er4"))
+
+
+BRIEF = "/tmp/claude-501/s/abc/scratchpad/brief-pane.md"
+
+
+def test_end_report_fires_on_a_long_turn_in_a_session_with_a_brief(tmp_path):
+    earlier = _turn(["Edit"], prompt="earlier") + [_wrote(BRIEF)]
+    r = _end_report(tmp_path, earlier + _turn(["Bash"] * 10), "Research done.")
     assert stop_blocked(r)
 
 
+def test_end_report_lets_a_research_turn_pass_in_a_session_with_no_brief(tmp_path):
+    # A turn that did no work needs no brief: reading only, and no brief to keep current.
+    r = _end_report(tmp_path, _turn(["Bash"] * 12), "Research done.")
+    assert r.stdout.strip() == ""
+    # Writing the brief is no work of its own that owes another brief.
+    lines = _turn(["Read"]) + [_wrote(BRIEF)]
+    assert _end_report(tmp_path, lines, "Noted.", session="er2").stdout.strip() == ""
+
+
+def _stale_brief(tmp_path, waiting):
+    brief = tmp_path / "scratchpad" / "brief-er.md"
+    brief.parent.mkdir(exist_ok=True)
+    brief.write_text(f"## State now\nx\n## Waiting on Mick\n{waiting}\n")
+    return _turn(["Edit"], prompt="earlier") + [_wrote(str(brief))]
+
+
+def test_end_report_fires_when_a_turn_acts_on_a_brief_that_still_asks(tmp_path):
+    # Mick answered in chat; the turn acted (one Bash) but left the brief's ask standing.
+    earlier = _stale_brief(tmp_path, "1. Merge the PR?")
+    r = _end_report(tmp_path, earlier + _turn(["Read", "Bash"]), "Merged.")
+    assert stop_blocked(r)
+    assert "did not update the session brief" in _reason(r).splitlines()[0]
+
+
+def test_end_report_lets_a_question_turn_pass_on_a_brief_that_still_asks(tmp_path):
+    earlier = _stale_brief(tmp_path, "1. Merge the PR?")
+    lines = earlier + _turn(["Read", "Grep", "Glob", "ToolSearch"])
+    assert _end_report(tmp_path, lines, "It reads the file.").stdout.strip() == ""
+    # Nothing waits: acting on the brief owes no update below the threshold.
+    earlier = _stale_brief(tmp_path, "- none")
+    r = _end_report(tmp_path, earlier + _turn(["Bash"]), "Ran.", session="er2")
+    assert r.stdout.strip() == ""
+
+
 def test_end_report_threshold_is_tunable(tmp_path):
+    earlier = _turn(["Edit"], prompt="earlier") + [_wrote(BRIEF)]
     r = _end_report(
-        tmp_path, _turn(["Bash"] * 3), "Done.", DEV_HOOKS_END_REPORT_TOOLS="3"
+        tmp_path,
+        earlier + _turn(["Bash"] * 3),
+        "Done.",
+        DEV_HOOKS_END_REPORT_TOOLS="3",
     )
     assert stop_blocked(r)
 
@@ -6941,14 +7035,14 @@ def test_end_report_stop_feedback_continues_the_turn(tmp_path):
     ],
 )
 def test_end_report_accepts_the_report_forms(tmp_path, last):
+    # The shortcut for sessions that predate the brief: the old labels still pass.
     r = _end_report(tmp_path, _turn(["Edit"]), last)
     assert r.stdout.strip() == ""
 
 
-def test_end_report_names_only_the_missing_line(tmp_path):
+def test_end_report_old_labels_pass_only_together(tmp_path):
     r = _end_report(tmp_path, _turn(["Edit"]), "**Changed:** a.py\nAll done.")
     assert stop_blocked(r)
-    assert "no Your move line" in _reason(r).splitlines()[0]
 
 
 def test_end_report_a_sentence_is_not_the_line(tmp_path):
@@ -7350,6 +7444,43 @@ def test_premortem_silent_without_a_plan_for_a_yes(tmp_path, last):
     assert _premortem(tmp_path, last).stdout.strip() == "", last
 
 
+_PM_PLAN_PROSE = _PM_PLAN.split("**Your move:**")[0].strip()
+
+
+def _brief_turn(tmp_path, waiting):
+    brief = tmp_path / "scratchpad" / "brief-pm.md"
+    brief.parent.mkdir(exist_ok=True)
+    brief.write_text(f"## State now\nPlan drafted.\n## Waiting on Mick\n{waiting}\n")
+    return _turn(["Read"]) + [_wrote(str(brief))]
+
+
+def test_premortem_reads_the_asks_in_the_brief_written_this_turn(tmp_path):
+    # The message lays out the plan; the ask for a yes lives in the brief, as the trial wants.
+    assert _premortem(tmp_path, _PM_PLAN_PROSE).stdout.strip() == ""
+    ask = (
+        "1. Go ahead with this plan?\n  - Recommend: Yes. Each step can be rolled back."
+    )
+    lines = _brief_turn(tmp_path, ask)
+    r = _premortem(tmp_path, _PM_PLAN_PROSE, lines=lines)
+    assert stop_blocked(r)
+    assert "puts a plan with" in _reason(r)
+
+
+def test_premortem_a_plan_in_the_message_wins_over_the_brief_asks(tmp_path):
+    # The message asks for a yes on its plan; the brief holds an unrelated routine ask.
+    plan = _PM_PLAN_PROSE + "\n\nShall I go ahead with this migration plan?"
+    lines = _brief_turn(tmp_path, "1. Review the PR for the parser fix?")
+    r = _premortem(tmp_path, plan, lines=lines)
+    assert stop_blocked(r)
+    assert "puts a migration with" in _reason(r)
+
+
+def test_premortem_a_brief_with_nothing_waiting_changes_nothing(tmp_path):
+    lines = _brief_turn(tmp_path, "- none")
+    assert _premortem(tmp_path, _PM_PLAN_PROSE, lines=lines).stdout.strip() == ""
+    assert stop_blocked(_premortem(tmp_path, _PM_PLAN, lines=lines))
+
+
 def test_premortem_silent_when_premortem_ran_this_turn(tmp_path):
     # Transcript lines without timestamps: the turn is found by its opening prompt.
     lines = _turn(["Read"], prompt="plan it") + [_PM_RAN] + _turn(["Read"])[1:]
@@ -7649,6 +7780,30 @@ def test_handoff_fires_on_a_command_or_a_colleague_in_your_move(tmp_path, last, 
 )
 def test_handoff_stays_quiet_outside_your_move_and_on_partial_names(tmp_path, last):
     assert stop_allowed(_last_message_hook("handoff-reminder.sh", tmp_path, last))
+
+
+def test_handoff_reads_the_asks_in_the_brief_written_this_turn(tmp_path):
+    brief = tmp_path / "scratchpad" / "brief-x.md"
+    brief.parent.mkdir()
+    brief.write_text(
+        "## State now\nAsk Huw later.\n## Waiting on Mick\n1. Run this:\n"
+        "  ```\n  # a shell comment is no heading\n  ls\n  ```\n2. Ask Brian to approve.\n"
+        "## Decisions\n- Luca agreed.\n"
+    )
+    transcript = tmp_path / "t.jsonl"
+    transcript.write_text(
+        "\n".join(json.dumps(x) for x in _turn(["Edit"]) + [_wrote(str(brief))]) + "\n"
+    )
+    payload = {
+        "transcript_path": str(transcript),
+        "session_id": "hb",
+        "last_assistant_message": "The PR is open.",
+    }
+    env = base_env(CLAUDE_CODE_ENTRYPOINT=None, DEV_HOOKS_ORCHESTRATED=None)
+    r = run_hook("handoff-reminder.sh", stdin=json.dumps(payload), env=env)
+    assert stop_blocked(r)
+    # Only the Waiting on Mick section counts: not State now or Decisions.
+    assert "(a code block, Brian)" in _reason(r)
 
 
 def test_handoff_names_are_configurable_and_it_gives_one_pass(tmp_path):

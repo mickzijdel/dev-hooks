@@ -2,8 +2,8 @@
 # bet: model presents a plan or a batch of decisions for a yes without a premortem, and the person has to ask for one
 # sunset: the premortem skill fires on its own at that moment (headless trigger probe), or the person stops asking for one by hand
 # Stop: block once per natural stop when the last message puts a plan or batch of decisions
-# to the person (hook_helpers.premortem_ask) and thinking-tools:premortem did not run this
-# turn. Skips headless runs. Opt out with DEV_HOOKS_PREMORTEM=false.
+# to the person (hook_helpers.premortem_ask; the asks of the brief written this turn count
+# as the message's Your move block) and thinking-tools:premortem did not run this turn. Skips headless runs. Opt out with DEV_HOOKS_PREMORTEM=false.
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 # shellcheck source=lib/reminder-common.sh

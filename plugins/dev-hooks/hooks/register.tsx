@@ -64,6 +64,7 @@ import {
 } from './nudge-outcomes'
 import {
   answerFacts,
+  briefStatus,
   clockTime,
   drawable,
   EMPTY_PANE_STATE,
@@ -76,9 +77,10 @@ import {
   parseEndReport,
   plain,
   sinceLabel,
+  summaryFrom,
   typedFrom,
 } from './status-pane'
-import { PATH_HEADING, parsePath, position, withoutSection, type Step } from './brief'
+import { PATH_HEADING, parsePath, position, STATE_HEADING, withoutSection, withoutWaiting, type Step } from './brief'
 
 const isShown = { plugin: 'dev-hooks', key: 'contextBarShown' } as const
 const snapshot = { plugin: 'dev-hooks', key: 'contextBarSnapshot' } as const
@@ -293,7 +295,7 @@ export const stopReason = (run: StopRun): string | null => {
 // reminder-common.sh's REMINDER_END_REPORT_FOOTER, which the orchestrated hooks leave to the
 // merged block; pinned by test_end_report_footers_match.
 export const END_REPORT_FOOTER =
-  'Whatever the above asks, do it without narrating it, then end with your end report again, written for someone who reads only that message: Your move (every action the person must take, including asks from earlier in this turn, or "nothing"), then Changed (what is different now: files linked, commits, settings, anything sent), and no Status, Done when, Assumed or Not checked labels. Report that work only as what it changed, what it found that needs the person, or what it left undone, one line each in that report: never a clean result, an ask that did not apply, a hook name, why a hook fired, or that it misfired. If doing it changed nothing your end report says, reply with one line saying so instead of repeating the report.'
+  'Whatever the above asks, do it without narrating it. If doing it changed the state, update the session brief (State now, Path, Waiting on Mick) and reply with a closing message in plain prose, written for someone who reads only that message: what is different now, and each action still waiting on the person, one line each; no fixed labels, and no Status, Assumed or Not checked lists. Report that work only as what it changed, what it found that needs the person, or what it left undone: never a clean result, an ask that did not apply, a hook name, why a hook fired, or that it misfired. If doing it changed nothing, reply with one line saying so.'
 
 // A footer the writing plugin's Stop hook gave `below` moves to the end, once.
 export const mergeBlocks = (below: string | undefined, reasons: string[], footer = true): string | undefined => {
@@ -303,7 +305,7 @@ export const mergeBlocks = (below: string | undefined, reasons: string[], footer
 }
 
 // A `claude -p` or Agent SDK run, or a nested one (which keeps the entrypoint of the session
-// that started it): nobody reads its end report (reminder_is_headless).
+// that started it): nobody reads its closing message (reminder_is_headless).
 const isHeadless = async ($: EngineInterface) =>
   ((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) ?? '').startsWith('sdk-') ||
   (await $.env.get('CLAUDE_CODE_CHILD_SESSION')) !== undefined
@@ -936,7 +938,7 @@ const ciBackground = (): BackgroundItem[] =>
   [...ciWatches.values()].map(w => ({ label: `CI ${w.repo.split('/').at(-1)}@${w.sha.slice(0, 7)}`, since: w.startedAt }))
 
 const SUMMARY_PROMPT =
-  'Write the end report for the turn that just ended, as plain lines and nothing else: a "Status:" line, then "Your move:" with each action for the person as a "- " bullet, or "Your move: nothing".'
+  'Write the session brief\'s status for the turn that just ended, as markdown and nothing else: a "## State now" heading with one or two lines on where the work stands, then a "## Waiting on Mick" heading with one numbered line per action the person must take (a "  - Recommend: …" sub-bullet under a yes-or-no question or a choice), or "- none".'
 
 // The turn a Summarize press is answering, if any: module memory, so a reload mid-fork
 // clears it instead of leaving the button gone for good.
@@ -952,8 +954,8 @@ async function summarizeTurn($: EngineInterface) {
   await mark(t => ({ ...t, summaryError: undefined }))
   const answer = await $.model.fork({ prompt: SUMMARY_PROMPT }).catch(() => null)
   summarizing = undefined
-  const summary = answer?.isAnswered ? parseEndReport(answer.text) : null
-  const failed = answer === null ? 'the call failed' : answer.isAnswered ? 'the answer held no end report' : answer.reason
+  const summary = answer?.isAnswered ? summaryFrom(answer.text) : null
+  const failed = answer === null ? 'the call failed' : answer.isAnswered ? 'the answer held no status' : answer.reason
   await mark(t => ({ ...t, ...(summary ? { summary } : { summaryError: failed }) }))
 }
 
@@ -1146,7 +1148,12 @@ export const register: Register = on => {
       const edited = EDIT_TOOLS.has(e.tool) && ran.deny === undefined && !ran.isError
       const statusFile = edited && 'file_path' in e && typeof e.file_path === 'string' && isStatusFile(e.file_path) ? e.file_path : undefined
       await changePane($, s => ({
-        ...changeOpenTurn(s, t => ({ ...t, calls: t.calls + 1, edits: t.edits + (edited ? 1 : 0) })),
+        ...changeOpenTurn(s, t => ({
+          ...t,
+          calls: t.calls + 1,
+          edits: t.edits + (edited ? 1 : 0),
+          ...(statusFile ? { briefed: true } : {}),
+        })),
         ...(statusFile ? { statusFile } : {}),
       })).catch(() => undefined)
     }
@@ -1190,13 +1197,19 @@ export const register: Register = on => {
     tickPane($)
     const s = await loadPane($)
     const now = await $.clock.now()
-    const v = paneView(s, ciBackground(), now, summarizing)
-    // Read on every draw: the session rewrites the file between reports.
+    // Read on every draw: the session rewrites the file between turns.
     const statusText = s.statusFile ? ((await $.fs.read(s.statusFile).catch(() => '')) ?? '').trim() : ''
-    // The brief's Path is drawn as a rail; the rest of the file stays as written. A brief with no
-    // Path (or none in the trial's format) is drawn whole, as before.
+    // The brief's State now and Waiting on Mick fill the State now and Asks for you sections.
+    const brief = briefStatus(statusText)
+    const v = paneView(s, ciBackground(), now, summarizing, brief)
+    // The brief's Path is drawn as a rail; the rest of the file stays as written, less the
+    // sections drawn above it. A brief with none of them is drawn whole, as before.
     const path = statusText ? parsePath(statusText) : null
-    const restText = path ? withoutSection(statusText, PATH_HEADING) : statusText
+    const shownAbove = [...(path ? [PATH_HEADING] : []), ...(brief.stateNow ? [STATE_HEADING] : [])].reduce(
+      (text, heading) => withoutSection(text, heading),
+      statusText,
+    )
+    const restText = brief.waiting ? withoutWaiting(shownAbove) : shownAbove
     // Report text is drawn whole, as the markdown the reply wrote; a coloured row is a Text, so it
     // gets the plain words.
     const section = (title: string, markdown: string, dim = false) => (
@@ -1245,7 +1258,7 @@ export const register: Register = on => {
       ...(v.canSummarize ? [<Button key="summarize" label="Summarize this turn" onPress={() => summarizeTurn($)} />] : []),
       ...(v.summarizing ? [<Text dimColor>Summarizing…</Text>] : []),
       ...(v.summaryError ? [<Text color="red">{`summary failed: ${v.summaryError}`}</Text>] : []),
-      section('Your move', moves, v.yourMove.length === 0),
+      section('Asks for you', moves, v.yourMove.length === 0),
       ...(v.doing ? [section('Doing', v.doing)] : []),
       ...(v.doneWhen.length > 0
         ? [
@@ -1266,7 +1279,7 @@ export const register: Register = on => {
       ...(v.changed.length + v.repoLines.length > 0
         ? [
             <Box flexDirection="column" marginTop={1}>
-              <Text dimColor>Changed</Text>
+              <Text dimColor>{v.changedTitle}</Text>
               {[
                 ...(v.changed.length > 0 ? [<Markdown text={drawable(bullets(v.changed))} />] : []),
                 ...v.repoLines.map(row => <Text dimColor>{row}</Text>),

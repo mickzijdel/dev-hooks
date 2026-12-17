@@ -185,7 +185,7 @@ test('the pane draws each state on the terminal and in VS Code', async ($, on) =
   const cases: [StatusPaneState, RegExp][] = [
     [base({ turns: [ended({ report: rep({ yourMove: ['push', 'merge'] }) })], turnsTotal: 1 }), /● Waiting on you/],
     [base({ turns: [ended({ endedAt: undefined, end: undefined })], turnsTotal: 1 }), /● Working/],
-    [base({ turns: [ended(answerFacts('I fixed it.'))], turnsTotal: 1 }), /● Turn ended, no end report/],
+    [base({ turns: [ended(answerFacts('I fixed it.'))], turnsTotal: 1 }), /● Turn ended, brief not updated/],
     [base({ turns: [ended({ report: rep() })], turnsTotal: 1 }), /● Done/],
     [base(), /● No turns yet/],
   ]
@@ -288,7 +288,7 @@ test('Summarize asks once, and its answer stands in for the missing report', asy
   const asked: string[] = []
   on('model.fork', (_$, e) => {
     asked.push(e.prompt)
-    return { value: { isAnswered: true as const, text: 'Status: Done\nYour move:\n- push', usage: USAGE } }
+    return { value: { isAnswered: true as const, text: '## State now\nBuilt it.\n## Waiting on Mick\n1. push', usage: USAGE } }
   })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
@@ -483,8 +483,27 @@ test('writing the brief records its path, and another file does not', async ($, 
   expect(w.pane()?.statusFile).toBeUndefined()
   await $.tool.call({ tool: 'Write', file_path: BRIEF_PATH, content: BRIEF_TEXT, agentId: 'ag' })
   expect(w.pane()?.statusFile).toBeUndefined()
+  expect(w.pane()?.turns[0]?.briefed).toBeUndefined()
   await $.tool.call({ ...edit, file_path: BRIEF_PATH })
   expect(w.pane()?.statusFile).toBe(BRIEF_PATH)
+  expect(w.pane()?.turns[0]?.briefed).toBe(true)
+})
+
+test('the pane shows the brief’s asks and State now, and leaves them out of the file drawn below', async ($, on) => {
+  world(on, { pane: shaped(base({ statusFile: BRIEF_PATH, turns: [ended({ edits: 1, briefed: true })], turnsTotal: 1 })) })
+  on('fs.read', () => ({
+    value: '# Brief\n## State now\nPR open.\n## Waiting on Mick\n1. Merge the PR?\n  - Recommend: Yes.\n## Not checked\n- the terminal\n',
+  }))
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'vscode' })
+  expect((await ui.find({ type: 'Text', text: /● Waiting on you/ }))?.text).toBe('● Waiting on you')
+  expect((await ui.findAll({ type: 'Markdown' })).map(m => m.props.text)).toEqual([
+    'Merge the PR? Recommend: Yes.',
+    'PR open.',
+    '# Brief\n## Not checked\n- the terminal',
+  ])
+  expect(await ui.find({ type: 'Text', text: 'State now' })).toBeTruthy()
+  await ui.unmount()
 })
 
 test('a control character in the status file does not blank the pane', async ($, on) => {

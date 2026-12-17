@@ -126,30 +126,37 @@ asking.
   what it changes. After two such corrections in a long thread, offer a fresh start from a
   consolidated brief; models do worse when the brief arrives in pieces.
 
-## 6. End report: last lines of the final reply
+## 6. End: update the brief, then a closing message
+
+The session's brief file is where status and asks live; the Session status and Asks panes
+read it, not the chat. Before the final reply, rewrite it in place (`brief-<topic>.md` in the
+scratchpad, else `.claude/briefs/<topic>.md`, with Write or Edit):
 
 ```
-Status: Done | Done except <x> | Blocked on <x> | Running: <what, and what happens when it lands>
-Done when: <each criterion: met or not, with the evidence>
-Changed: <what is different now, one line each: files (linked), commits, settings, anything sent>
-Assumed: <defaults that held; flag any the person should confirm>
-Not checked: <what you didn't verify, and any risk they must know about>
-Your move: <every action the person must take, or "nothing">
+## State now
+<status against Done when: Done | Done except <x> | Blocked on <x> | Running: <what>, with evidence>
+## Waiting on Mick
+1. <one ask, 12 words or fewer: a yes-or-no question, a choice, or a task>
+  - Recommend: <Yes. / No. / Option 1.> <one sentence of reason>
+  - Option 1: <label> — <what happens>
+  - Blocks: <the work that waits>
+  - Undo: <easy, costly or one-way, and how>
 ```
 
-The person often reads only this message, coming back to a session they left running, so it
-stands alone: Changed covers the whole turn, and Your move repeats any ask made in an earlier
-message. Write "Done" only if you would put your name to the result as it stands. Changed is
-the outcome, not a recap of the steps. Always include Your move, even as "nothing"; drop any
-other line that would be empty.
+Write `- none` under Waiting on Mick when nothing waits. Keep the other sections current too
+(Path, Assumed, Not checked, Decisions). Write "Done" only if you would put your name to the
+result as it stands.
+
+Then close in plain prose, no fixed labels: what is different now, and each action still
+waiting on the person, one line each. The person often reads only this message, so it names
+every open ask, earlier ones included; the outcome, not a recap of the steps.
 
 **When a hook sends you back** after your final message (asking for a review, a memory, a
-voice pass), your reply is this end report again, updated, with nothing in front of it. Report
-the hook's work only as lines in it: what it changed under Changed, what it found that needs
-the person under Your move, what it left undone under Not checked. An ask that doesn't apply
-gets no line at all; never report a clean result, the hook's name, why it fired, or that it
-misfired. When the hook's work changed nothing the report says, reply with one line saying so
-instead of repeating the report.
+voice pass), do what it asks without narrating it. If that changed the state, update the brief
+and reply with the closing message again: the hook's work only as what it changed, what it
+found that needs the person, or what it left undone. An ask that doesn't apply gets no line at
+all; never report a clean result, the hook's name, why it fired, or that it misfired. When the
+hook's work changed nothing, reply with one line saying so.
 
 ## Example
 
@@ -173,7 +180,7 @@ Assuming: ~20 users with few paid seats; budget not a hard cap; the current mail
 - Don't ask questions instead of starting when nothing blocks.
 - Don't let the contract run past its eight lines; it is a header, not a plan.
 - Don't default to Deep. Don't treat "thorough" as "longer".
-- Don't end with "let me know if you want more"; end with the end report.
+- Don't end with "let me know if you want more"; update the brief and end with the closing message.
 
 ## When not to use
 
