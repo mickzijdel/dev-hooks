@@ -7419,6 +7419,34 @@ def test_premortem_silent_without_a_plan_for_a_yes(tmp_path, last):
     assert _premortem(tmp_path, last).stdout.strip() == "", last
 
 
+_PM_PLAN_PROSE = _PM_PLAN.split("**Your move:**")[0].strip()
+
+
+def _brief_turn(tmp_path, waiting):
+    brief = tmp_path / "scratchpad" / "brief-pm.md"
+    brief.parent.mkdir(exist_ok=True)
+    brief.write_text(f"## State now\nPlan drafted.\n## Waiting on Mick\n{waiting}\n")
+    return _turn(["Read"]) + [_wrote(str(brief))]
+
+
+def test_premortem_reads_the_asks_in_the_brief_written_this_turn(tmp_path):
+    # The message lays out the plan; the ask for a yes lives in the brief, as the trial wants.
+    assert _premortem(tmp_path, _PM_PLAN_PROSE).stdout.strip() == ""
+    ask = (
+        "1. Go ahead with this plan?\n  - Recommend: Yes. Each step can be rolled back."
+    )
+    lines = _brief_turn(tmp_path, ask)
+    r = _premortem(tmp_path, _PM_PLAN_PROSE, lines=lines)
+    assert stop_blocked(r)
+    assert "puts a plan with" in _reason(r)
+
+
+def test_premortem_a_brief_with_nothing_waiting_changes_nothing(tmp_path):
+    lines = _brief_turn(tmp_path, "- none")
+    assert _premortem(tmp_path, _PM_PLAN_PROSE, lines=lines).stdout.strip() == ""
+    assert stop_blocked(_premortem(tmp_path, _PM_PLAN, lines=lines))
+
+
 def test_premortem_silent_when_premortem_ran_this_turn(tmp_path):
     # Transcript lines without timestamps: the turn is found by its opening prompt.
     lines = _turn(["Read"], prompt="plan it") + [_PM_RAN] + _turn(["Read"])[1:]

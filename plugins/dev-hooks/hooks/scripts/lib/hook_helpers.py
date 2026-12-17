@@ -1293,19 +1293,30 @@ def your_move_block(text):
     return ""
 
 
+_ASK_LINE_RE = re.compile(
+    r"^\s*(?:\d+[.)]|[-*+])\s+(?!(?:none|nothing)\b)\S", re.IGNORECASE | re.MULTILINE
+)
+
+
+def turn_waiting(payload):
+    """The person's Waiting on section of the brief written this turn (from the Stop
+    `payload`'s transcript), "" when there is none or it lists no ask (`- none`)."""
+    brief = turn_brief((payload or {}).get("transcript_path") or "")
+    try:
+        with open(brief, encoding="utf-8") as f:
+            block = waiting_section(f.read())
+    except OSError:
+        return ""
+    return block if _ASK_LINE_RE.search(block) else ""
+
+
 def handoff_signals(text, *names, payload=None):
     """What hands work over in the asks: the Waiting on Mick section of the brief written
     this turn (from the Stop `payload`'s transcript), else `text`'s old Your move block. A
     code block for the person to run, or a colleague's first name (`names`, else
     HANDOFF_NAMES). [] when nothing does."""
     names = names or HANDOFF_NAMES
-    brief = turn_brief((payload or {}).get("transcript_path") or "")
-    try:
-        with open(brief, encoding="utf-8") as f:
-            block = waiting_section(f.read())
-    except OSError:
-        block = ""
-    block = block or your_move_block(text)
+    block = turn_waiting(payload) or your_move_block(text)
     if not block:
         return []
     found = []
@@ -1368,12 +1379,17 @@ def _changed_block(lines):
     return set()
 
 
-def premortem_ask(text):
+def premortem_ask(text, payload=None):
     """Why `text` puts a non-trivial plan, design or batch of decisions to the person
     for a yes ("" when it doesn't): a batch of asks ("Three asks") in the ask, or a
     question naming a plan word, three or more list items and a yes-shaped word. The ask
-    is the Your move block, else the last lines. Code blocks, quotes and the Changed
-    block don't count."""
+    is the Your move block, else the asks of the brief written this turn (read as that
+    block), else the last lines. Code blocks, quotes and the Changed block don't count."""
+    asks = turn_waiting(payload)
+    if asks and not your_move_block(text):
+        # An ask's sub-bullets (Recommend:, Option N:) are its lines, not list items.
+        asks = re.sub(r"^\s+[-*+]\s+", "", asks, flags=re.MULTILINE)
+        text = f"{text}\n\n**Your move:**\n{asks}"
     prose = _CODE_FENCE_RE.sub("", text)
     if len(prose.strip()) < PREMORTEM_MIN_CHARS:
         return ""
