@@ -1707,3 +1707,34 @@ PRs opened this run:
 | Feed https://upliftai.substack.com/feed | fetch failed: proxy | Problem | Blocked by network policy. |
 | Feed https://claude.dev/rss.xml | fetch failed: proxy | Problem | Blocked by network policy. |
 | Page https://ai-automations-db.vercel.app/database | fetch failed: proxy | Problem | Blocked by network policy. |
+
+## 2026-12-17
+
+Sources scanned (7-day window; commits the 2026-12-13 run logged are not repeated):
+- `nateberkopec/dotfiles`: 12 new commits dated 2026-12-14 to 12-16 (`403396c` to `45c76ea`).
+- `benthamite/dotfiles`: no commits after `07240a0` (2026-12-12), which the 2026-12-13 run already logged.
+- Feeds: Claude Code changelog 2.1.347 to 2.1.351 are new (2.1.350 and 2.1.351 are bug fixes only). ai-productivity-digest, the upliftai Substack and claude.dev RSS could not be reached.
+- Pages: ai-automations-db.vercel.app/database could not be reached.
+
+PRs opened this run:
+- https://github.com/mickzijdel/dev-hooks/pull/69: dev-env standard v32 pins `jdx/mise-action` v5.6.0. v5.4.0 runs only the mise binary it verified (jdx/mise-action#753); before that fix, a planted `mise` on the shims path ran instead. Source: nateberkopec `45c76ea`.
+
+No rails-toolkit PR this run. Nothing in the window was Rails-specific: nateberkopec's `Gemfile.lock` bump is for the dotfiles installer's own tooling.
+
+| Suggestion | Source | Decision | Reasoning |
+|---|---|---|---|
+| memory-reminder and `MEMORY_DIR_RE` (and its mirror in `nudge-outcomes.ts`) read `~/.claude/projects` only, ignoring `CLAUDE_CONFIG_DIR` | Claude Code changelog 2.1.347 (`CLAUDE_CONFIG_DIR` breaking change), own check | Deferred | When `CLAUDE_CONFIG_DIR` is set, gate 1 finds no memory dirs and the hook stays silent. That fails safe. Fixing only gate 1 would make the hook fire even after memory was saved, because the regex can't see writes under another config dir, so the gate and the regex must change together. No sign that Mick sets `CLAUDE_CONFIG_DIR` (it's unset in cloud sessions). `plugin-scope-reminder.sh` and the asks mod already handle the variable. |
+| A PostToolUse hook gets little or no output from a command whose `sleep` sends it to the background: the CI watch (`tool.call` on Bash) and `ci-watch-reminder.sh` read the push output | Claude Code changelog 2.1.349 | Deferred | Only a `git push … && sleep N` chain that outlives the Bash timeout loses its output. The watch then stays silent and fails nothing. Revisit if a watch goes missing after such a chain. |
+| UserPromptSubmit hooks now receive the prompt's attachments (images, documents, image paths) | Claude Code changelog 2.1.348 | Deferred | `prompt-log.sh` could record an attachment count for automation-review. `reminder_prompt_typed` reads `.prompt`, which this doesn't change. No need seen yet. |
+| Mods: `ui.offer` fires before a prompt suggestion is generated, so a mod can decline it | Claude Code changelog 2.1.348 | Deferred | The asks pane or status pane could decline a suggestion while an ask is pending. No complaint about suggestions yet. |
+| Auto memory: MEMORY.md is no longer given to Claude as instructions to follow exactly | Claude Code changelog 2.1.348 | Rejected | Checked: memory-reminder already points at the memory rules in CLAUDE.md and uses MEMORY.md only as an index. |
+| Claude Code refuses an `rm` of home, the whole disk or a top-level system folder, even from a script (macOS, Linux, WSL) | Claude Code changelog 2.1.347–2.1.348 | Rejected | This overlaps dangerous-command-guard's rm-root rule but doesn't replace it. The built-in check is off on self-hosted runners and with a temporary config folder, and only partly on in Git Bash. Keep the guard's rule. |
+| `$N` written after one or two capitals stays literal in skills and commands; `!` shell lines with piped arguments are left for Claude in `claude -p` | Claude Code changelog 2.1.347, 2.1.348 | Rejected | Checked: no skill in this repo uses `$N` after capitals or `!` shell injection. |
+| Dev-env templates still amend the hk 1.46/1.47 Pkl schema; upstream now uses hk 2.16.0 | nateberkopec commit `45c76ea` | Duplicate | Deferred on an earlier run: a breaking major that needs its own standard bump. |
+| Modern git defaults: `merge.conflictStyle=zdiff3`, `rerere`, `rebase.updateRefs`/`autoStash`, `fetch.prune` | nateberkopec commit `bf2fe02` | Out of scope | Personal global gitconfig. dev-hooks ships per-repo tooling, not machine git config. |
+| Fish completions for mise-managed CLIs, faster shell startup, fzf/bat/eza previews, zero-plugin Neovim picker and LSP, Ghostty 1.4, OmniWM luau migration, Thaw, Cua Driver removal, Spinel on latest, mid-December pins | nateberkopec commits `311d8a1`, `cc4ca1a`, `de3664b`, `dce16db`, `d968ad6`, `3b73938`, `8d4514d`, `403396c`, `a3946f2`, `844d4b7`, `45c76ea` | Out of scope | Personal machine and editor config. |
+| MCP event subscriptions, the Claude Platform built-in plugin, `CLAUDE_CODE_WEB_SEARCH_MODEL`, 64 concurrent subagents, sandbox network-prompt and startup-file changes, git status/diff/log asking first, xargs no longer covered by Bash allow rules, `/eval-builder`, `/code-review` hiding nits, plan mode asking more, self-hosted runner and VS Code changes | Claude Code changelog 2.1.347–2.1.349 | Out of scope | Harness behaviour. None of it needs a change in these plugins. |
+| Feed https://epoch-research.github.io/ai-productivity-digest/feed.xml | fetch failed: proxy | Problem | Blocked by network policy. |
+| Feed https://upliftai.substack.com/feed | fetch failed: proxy | Problem | Blocked by network policy. |
+| Feed https://claude.dev/rss.xml | fetch failed: proxy | Problem | Blocked by network policy. |
+| Page https://ai-automations-db.vercel.app/database | fetch failed: proxy | Problem | Blocked by network policy. |
