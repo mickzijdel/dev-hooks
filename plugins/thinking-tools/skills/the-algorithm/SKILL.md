@@ -61,7 +61,7 @@ The algorithm
 5. Automated: <what is automated, or "nothing">
 ```
 
-In the end report, under what changed, list what you cut and what you added back.
+In the closing message, with what is different now, list what you cut and what you added back.
 
 ## Common mistakes
 
