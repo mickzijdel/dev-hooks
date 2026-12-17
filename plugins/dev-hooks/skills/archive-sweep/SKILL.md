@@ -23,7 +23,7 @@ them, say the sweep only works in the desktop app and stop.
    Build the tree of who started whom from each row's `startedBy`; step 5 needs it.
 3. **Collect the evidence** for every session left, all sessions in one message:
    - `get_session`, for the session's own worktree and branch.
-   - The session's brief, for its asks: the last `brief*.md` in a scratchpad or
+   - The session's brief, for its asks: the last `brief-<topic>.md` (or `brief.md`) in a scratchpad or
      `.claude/briefs/*.md` file the session wrote with Write or Edit (`list_events`, paging
      back with `before_uuid` until a write of one turns up or the session's start). Read the
      file from disk; its `## Waiting on Mick` section is what the session waits on the user

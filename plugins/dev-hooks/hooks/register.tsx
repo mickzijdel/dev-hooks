@@ -80,7 +80,7 @@ import {
   summaryFrom,
   typedFrom,
 } from './status-pane'
-import { PATH_HEADING, parsePath, position, STATE_HEADING, WAITING_HEADING, withoutSection, type Step } from './brief'
+import { PATH_HEADING, parsePath, position, STATE_HEADING, withoutSection, withoutWaiting, type Step } from './brief'
 
 const isShown = { plugin: 'dev-hooks', key: 'contextBarShown' } as const
 const snapshot = { plugin: 'dev-hooks', key: 'contextBarSnapshot' } as const
@@ -1205,11 +1205,11 @@ export const register: Register = on => {
     // The brief's Path is drawn as a rail; the rest of the file stays as written, less the
     // sections drawn above it. A brief with none of them is drawn whole, as before.
     const path = statusText ? parsePath(statusText) : null
-    const restText = [
-      ...(path ? [PATH_HEADING] : []),
-      ...(brief.stateNow ? [STATE_HEADING] : []),
-      ...(brief.waiting ? [WAITING_HEADING] : []),
-    ].reduce((text, heading) => withoutSection(text, heading), statusText)
+    const shownAbove = [...(path ? [PATH_HEADING] : []), ...(brief.stateNow ? [STATE_HEADING] : [])].reduce(
+      (text, heading) => withoutSection(text, heading),
+      statusText,
+    )
+    const restText = brief.waiting ? withoutWaiting(shownAbove) : shownAbove
     // Report text is drawn whole, as the markdown the reply wrote; a coloured row is a Text, so it
     // gets the plain words.
     const section = (title: string, markdown: string, dim = false) => (

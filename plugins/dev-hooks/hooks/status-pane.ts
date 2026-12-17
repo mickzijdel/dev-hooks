@@ -283,7 +283,8 @@ export const answerFacts = (answer: string): { lastSaid?: string; asksQuestion: 
 }
 
 // end-report-reminder's rule for a turn that owes a report.
-export const isWorkTurn = (t: TurnRecord): boolean => t.edits > 0 || t.calls >= 10
+// A long read-only turn owes a brief only in a session that keeps one.
+export const isWorkTurn = (t: TurnRecord, hasBrief = true): boolean => t.edits > 0 || (hasBrief && t.calls >= 10)
 
 // The last `cap` turns, and every turn from the last typed one on (so an ask survives any
 // number of notification turns), up to `hardCap`.
@@ -312,7 +313,7 @@ const hasMove = (r: EndReport | null): r is EndReport & { yourMove: string[] } =
 
 // null: a later turn's report covers this one, as when a Stop hook's continuation writes it. A
 // turn that wrote the brief reported through it: `asks` is how many asks the brief lists.
-const classify = (t: TurnRecord, later: TurnRecord[], asks: number): PaneStateName | null => {
+const classify = (t: TurnRecord, later: TurnRecord[], asks: number, hasBrief: boolean): PaneStateName | null => {
   if (t.endedAt === undefined) return t.asking ? 'waiting' : 'working'
   if (t.end === 'error' || t.end === 'refusal') return 'stopped'
   if (t.end === 'aborted') return 'interrupted'
@@ -322,7 +323,7 @@ const classify = (t: TurnRecord, later: TurnRecord[], asks: number): PaneStateNa
   if (t.briefed) return asks > 0 || t.asksQuestion ? 'waiting' : 'done'
   if (later.some(l => hasMove(reportOf(l)) || l.briefed)) return null
   if (t.asksQuestion) return 'waiting'
-  return isWorkTurn(t) ? 'no-report' : 'replied'
+  return isWorkTurn(t, hasBrief) ? 'no-report' : 'replied'
 }
 
 const movesOf = (t: TurnRecord, cls: PaneStateName | null): string[] => {
@@ -353,7 +354,7 @@ const windowOf = (s: StatusPaneState) => s.turns.slice(Math.max(s.turns.map(t =>
 // The turn the Summarize button answers for: the latest that did work and left no report.
 export const noReportTurn = (s: StatusPaneState): TurnRecord | undefined => {
   const window = windowOf(s)
-  return window.findLast((t, i) => classify(t, window.slice(i + 1), 0) === 'no-report')
+  return window.findLast((t, i) => classify(t, window.slice(i + 1), 0, s.statusFile !== undefined) === 'no-report')
 }
 
 // When the shown state began: an ask since the turn that made it, not the latest turn.
@@ -384,7 +385,7 @@ export const paneView = (
   const window = windowOf(s)
   const background = [...s.background, ...extraRunning]
   const asks = brief.waiting?.length ?? 0
-  const perTurn = window.map((t, i) => classify(t, window.slice(i + 1), asks))
+  const perTurn = window.map((t, i) => classify(t, window.slice(i + 1), asks, s.statusFile !== undefined))
   const classes = perTurn.filter((c): c is PaneStateName => c !== null)
   if (background.length > 0) classes.push('running')
   const worst = ORDER.find(name => classes.includes(name)) ?? 'no-turns'

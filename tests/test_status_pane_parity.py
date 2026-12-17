@@ -3,7 +3,9 @@ report is: the brief file (which path is a brief) and, for sessions that predate
 old end-report labels. A drifted copy doesn't error: the hook would accept a report the
 pane can't read, and the pane would show "brief not updated"."""
 
+import json
 import re
+import sys
 
 from conftest import ASKS, DEV_HOOKS, HOOKS
 
@@ -40,9 +42,34 @@ def test_end_report_hook_finds_briefs_as_the_panes_do():
         re.MULTILINE,
     ).group(1)
     py = re.search(
-        r'^BRIEF_FILE_RE = re\.compile\(r"([^"]+)"\)', HELPERS_PY, re.MULTILINE
+        r'^BRIEF_FILE_RE = re\.compile\(\s*r"([^"]+)"\s*\)', HELPERS_PY, re.MULTILINE
     ).group(1)
     assert ts.replace(r"\/", "/") == py
+    brief = re.compile(py)
+    for path in (
+        "/s/scratchpad/brief.md",
+        "/s/scratchpad/brief-pane.md",
+        "/r/.claude/briefs/x.md",
+    ):
+        assert brief.search(path), path
+    for path in ("/s/scratchpad/briefing-notes.md", "/s/scratchpad/notes/brief-x.md"):
+        assert not brief.search(path), path
+
+
+def test_handoff_picks_the_waiting_section_as_the_panes_do():
+    # brief.ts's waitingLines picks the person's Waiting on section (by the Coming up
+    # heading's name, else Mick/me/you, else all of them); the handoff hook must pick the same.
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(HOOKS / "lib"))
+    from hook_helpers import waiting_section
+
+    source = (DEV_HOOKS / "tests" / "waiting-cases.ts").read_text()
+    cases = json.loads(re.search(r"= (\[.*\])\s*$", source, re.DOTALL).group(1))
+    assert len(cases) >= 7
+    for case in cases:
+        assert waiting_section(case["text"]) == "\n".join(case["lines"] or []), case[
+            "name"
+        ]
 
 
 def test_asks_reads_briefs_as_the_status_pane_does():

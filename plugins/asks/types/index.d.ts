@@ -64,7 +64,15 @@ export type Coming = {
 }
 
 /** Where a session's brief file is: the last brief it wrote with Write or Edit. */
-export type BriefFile = { session: string; path: string }
+export type BriefFile = {
+  session: string
+  path: string
+  /** How many times the session has written its brief: an answered ask stays hidden until the next write. */
+  writes?: number
+}
+
+/** An ask the person answered (in the pane, by Seen, or by typing while it showed), and the brief write it saw. */
+export type HandledAsk = { session: string; move: string; writes: number }
 
 /** The answers the person has set on a batch of asks so far: the items flipped from what the session recommends. */
 export type BatchPicks = { session: string; at: number; flipped: number[] }

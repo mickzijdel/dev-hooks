@@ -1,8 +1,18 @@
-import type { WaitingAsk } from './brief'
+import { FENCE, togglesFence, type WaitingAsk } from './brief'
 
 export type ParsedAsk = { move: string; changed: string; context: string }
 
-const ends = (text: string) => (/[.?!]$/.test(text) ? text : `${text}.`)
+// A batch item's lines are joined into one sentence run, so each prose line ends in a stop. A line that already
+// ends in one, a colon or code, and a fence or a line inside one, keep what they have.
+const ends = (text: string) => (/[.?!:`]$/.test(text) ? text : `${text}.`)
+const noteLines = (notes: string[]): string[] => {
+  let fenced = false
+  return notes.map(n => {
+    const isCode = fenced || FENCE.test(n)
+    if (togglesFence(n)) fenced = !fenced
+    return `   ${isCode ? n : ends(n)}`
+  })
+}
 const optionLine = (o: WaitingAsk['options'][number]) => `${o.label}${o.what ? ` — ${o.what}` : ''}`
 
 /**
@@ -16,7 +26,7 @@ export function briefMove(asks: WaitingAsk[]): ParsedAsk | null {
     const items = asks.map((a, i) =>
       [
         `${i + 1}. ${ends(a.text)}`,
-        ...a.notes.map(n => `   ${ends(n)}`),
+        ...noteLines(a.notes),
         ...a.options.map(o => `   Option ${o.number}: ${ends(optionLine(o))}`),
         ...(a.recommend ? [`   Recommend: ${ends(a.recommend)}`] : []),
         ...(a.blocks ? [`   Blocks: ${ends(a.blocks)}`] : []),

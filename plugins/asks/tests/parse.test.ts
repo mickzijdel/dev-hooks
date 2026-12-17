@@ -168,9 +168,31 @@ test('Waiting on Mick read loosely: a shell comment in a fence, an indented list
   expect(parseWaiting('## Waiting on Mick\n 1. Merge?\n 2. Push?')?.map(a => a.text)).toEqual(['Merge?', 'Push?'])
   const numbered = parseWaiting('## Waiting on Mick\n1. Choose host.\n   1. dev-hooks — x\n   2. asks — y\n2. Merge?')
   expect(numbered?.map(a => [a.text, a.options.map(o => o.label)])).toEqual([['Choose host.', ['dev-hooks', 'asks']], ['Merge?', []]])
-  expect(parseWaiting('## Waiting on Mick (2)\n- Nothing else blocks, but approve the deploy?')?.map(a => a.text)).toEqual([
+  // A "Nothing …" item beside other asks is an ask; only a lone one says nothing waits.
+  expect(parseWaiting('## Waiting on Mick (2)\n- Nothing else blocks, but approve the deploy?\n- Push?')?.map(a => a.text)).toEqual([
     'Nothing else blocks, but approve the deploy?',
+    'Push?',
   ])
+})
+
+test('emphasis goes outside inline code only, so a command keeps its ** and __', async () => {
+  const command = "Run `rg -g '**/*.md' && python -m __main__` then **say done**."
+  expect(parseWaiting(`## Waiting on Mick\n1. ${command}`)?.[0]?.text).toBe(
+    "Run `rg -g '**/*.md' && python -m __main__` then say done.",
+  )
+})
+
+test('nothing waits: a lone none/nothing item, a key before any ask, a checkbox', async () => {
+  for (const only of ['None — all done.', '- nothing waits on you', '* None.'])
+    expect(parseWaiting(`## Waiting on Mick\n${only}`)).toEqual([])
+  expect(parseWaiting('## Waiting on Mick\n- Recommend: Yes.\n- [ ] Merge?\n- [x] Push?')?.map(a => a.text)).toEqual(['Merge?', 'Push?'])
+})
+
+test('a batch punctuates prose lines only: not a fence, a line in it, or one ending in a colon', async () => {
+  const asks = parseWaiting('## Waiting on Mick\n1. Run this:\n  ```\n  ls\n  ```\n2. Merge')!
+  expect(briefMove(asks)?.move).toBe(
+    ['2 asks; answer each by number.', '1. Run this:', '   ```', '   ls', '   ```', '2. Merge.'].join('\n'),
+  )
 })
 
 test('one brief ask is drawn as the memo drew a reply’s move; two or more are a batch', async () => {

@@ -304,7 +304,9 @@ test('a typed prompt is one the person wrote, not a notification', async () => {
 })
 
 test('a work turn edited a file or made 10 tool calls', async () => {
-  expect([turn({ edits: 1 }), turn({ calls: 10 }), turn({ calls: 9 })].map(isWorkTurn)).toEqual([true, true, false])
+  expect([turn({ edits: 1 }), turn({ calls: 10 }), turn({ calls: 9 })].map(t => isWorkTurn(t))).toEqual([true, true, false])
+  // A long read-only turn in a session with no brief needs none, as end-report-reminder rules.
+  expect([isWorkTurn(turn({ calls: 12 }), false), isWorkTurn(turn({ edits: 1 }), false)]).toEqual([false, true])
 })
 
 test('Stopped names the stopped turn, even when a later turn ran', async () => {

@@ -1,9 +1,11 @@
 #!/bin/bash
 # bet: model closes a working turn without bringing the session brief up to date, so the panes show stale status and asks
 # sunset: work turns reliably write the brief (State now, Path, Waiting on Mick) unprompted
-# Stop: on a turn that did work (a file edit, or DEV_HOOKS_END_REPORT_TOOLS tool calls,
-# default 10), block when the main thread wrote no brief file this turn with Write or Edit
-# (brief*.md in a scratchpad, or .claude/briefs/*.md: hook_helpers.turn_brief). The brief is
+# Stop: on a turn that did work (a file edit other than to the brief, or
+# DEV_HOOKS_END_REPORT_TOOLS tool calls, default 10, in a session that has written a brief),
+# block when the main thread wrote no brief file this turn with Write or Edit (brief.md or
+# brief-<topic>.md in a scratchpad, or .claude/briefs/*.md: hook_helpers.brief_activity). A
+# read-only turn in a session with no brief passes. The brief is
 # where the session-status and Asks panes read status and asks; the closing message stays
 # plain prose. --when-active: it also checks the reply another Stop hook forced, still
 # blocking at most once per natural stop. Skips headless runs (claude -p, the Agent SDK),
@@ -26,13 +28,17 @@ OWED=$(
 import json, sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
-from hook_helpers import end_report_missing, turn_activity, turn_brief, turn_reported
+from hook_helpers import brief_activity, end_report_missing, turn_activity, turn_reported
 with open(sys.argv[2], encoding="utf-8") as f:
     payload = json.load(f)
 last = payload.get("last_assistant_message") or ""
 path = payload.get("transcript_path") or ""
-calls, edits = turn_activity(path)
-if last and (edits or calls >= int(sys.argv[3])) and not turn_brief(path):
+calls, _ = turn_activity(path)
+wrote_now, has_brief, edits = brief_activity(path)
+# Work: a file edit other than to the brief, or a long turn in a session that keeps a brief.
+# A read-only turn in a session with no brief needs none.
+worked = edits or (has_brief and calls >= int(sys.argv[3]))
+if last and worked and not wrote_now:
     # shortcut: a session started before the brief carried status still closes with Changed
     # and Your move lines (or one line after such a report); let it through. Sunset: drop
     # with end_report_missing and turn_reported once no running session writes them

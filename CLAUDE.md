@@ -224,14 +224,18 @@ is a turn of its own). Without a brief section, the asks come from the latest ol
 Report values keep their markdown and are drawn whole with `Markdown`; rules and coloured `Text`
 rows read them through `plain`. It stores a line of each answer (`answerFacts`), never the answer: the
 value is read and written on every tool call. A Write or Edit of a status file (`isStatusFile`:
-`brief*.md` in a scratchpad, or `.claude/briefs/*.md`) stores its path as `statusFile`, and the
+`brief.md` or `brief-<topic>.md` in a scratchpad, or `.claude/briefs/*.md`) stores its path as `statusFile`, and the
 pane reads that file from disk on every draw and shows it, less the sections drawn above it; a
 `## Path` section in the trial's format is drawn as a step rail instead, above the rest of the
 file. The brief format (which file is a brief, its Path, Coming up, State now and Waiting on Mick
 sections, rough-time ranks) is `hooks/brief.ts`, pure and import-free, and the asks plugin ships
 a byte-identical copy, pinned by `test_asks_reads_briefs_as_the_status_pane_does`: edit both
 together. `hook_helpers.BRIEF_FILE_RE` is the Python copy of which file is a brief (end-report
-and handoff read it), pinned by `test_end_report_hook_finds_briefs_as_the_panes_do`. Rules learned building it:
+and handoff read it), pinned by `test_end_report_hook_finds_briefs_as_the_panes_do`. Which
+"Waiting on …" section is the person's (the name in `## Coming up for <name>`, else the only
+one, else Mick/me/you, else all merged) is `waitingLines` in brief.ts and
+`hook_helpers.waiting_section` in Python, both run over `plugins/dev-hooks/tests/waiting-cases.ts` (a JSON literal
+the Python test parses): add a case there when the rule changes. Rules learned building it:
 the engine skips a render hook whose tree holds a `Button` without `onPress`; pane tests mount on
 `terminal` and `vscode` and answer `state.get` with a reader (one `on` per event); the mod runtime
 has no `setTimeout` in its types, and `ui.press` awaits a handler that returns its promise. Its
@@ -245,9 +249,11 @@ every local session is waiting on the person for. At `turn.complete` each sessio
 the `## Waiting on Mick` section of the brief it last wrote (`briefAsk`: `parseWaiting` in
 `hooks/brief.ts`, then `briefMove` in `hooks/parse.ts` writes the asks as the move markdown
 `describe` already reads: one ask, or a batch for two and more), so the memo's rendering did
-not change; `- none` clears the ask, an unchanged list keeps the stored ask, and a move the
-person answered or marked Seen (`handled:<session>` in `$.store`) is not recorded again while
-the brief still lists it (a turn that does no work never rewrites the brief). A brief with no
+not change; `- none` clears the ask, and an unchanged list keeps the stored ask. An ask the
+person answered (pane answer, Seen, or a typed prompt while it showed) is kept as
+`handled:<session>` with the brief's write count at that moment (`writes` on `brief:<session>`,
+counted by `noteBrief`); it is hidden only until the next brief write, after which an ask the
+brief still lists is live again. `present()` prunes `handled:` with `here:` and `brief:`. A brief with no
 such heading, or no brief, falls back to the reply's old `**Your move:**` block (`parseAsk`, a
 marked shortcut for sessions that predate the brief). `hooks/describe.ts` derives the memo's
 kind, question, options and fact rows by plain code; both are pure and unit-tested directly,
@@ -423,7 +429,8 @@ session-status pane, which reads the same brief for one session, except a copy o
   fixed labels (what is different now, each action still waiting on the person), or for one line
   when that work changed nothing (Mick, 2026-10-29: identical reports after every block read as
   the same message over and over). end-report-reminder passes a work turn that wrote a brief file
-  (`hook_helpers.turn_brief`); an older session's Changed and Your move lines, or one line after
+  (`hook_helpers.brief_activity`), and counts as work only a file edit other than to the brief,
+  or a long turn in a session that has written a brief; an older session's Changed and Your move lines, or one line after
   them, pass too (a marked shortcut, `hook_helpers.turn_reported`). Left off under orchestration (the mod
   adds it once) and in a headless run (`reminder_is_headless`: `CLAUDE_CODE_ENTRYPOINT`
   `sdk-*`, i.e. `claude -p` or the Agent SDK, or a nested run); copied into `voice-common.sh` and

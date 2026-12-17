@@ -6958,14 +6958,31 @@ def test_end_report_needs_the_brief_written_this_turn(tmp_path):
     assert stop_blocked(_end_report(tmp_path, lines, "Done.", session="er4"))
 
 
-def test_end_report_fires_on_a_long_turn_without_edits(tmp_path):
-    r = _end_report(tmp_path, _turn(["Bash"] * 10), "Research done.")
+BRIEF = "/tmp/claude-501/s/abc/scratchpad/brief-pane.md"
+
+
+def test_end_report_fires_on_a_long_turn_in_a_session_with_a_brief(tmp_path):
+    earlier = _turn(["Edit"], prompt="earlier") + [_wrote(BRIEF)]
+    r = _end_report(tmp_path, earlier + _turn(["Bash"] * 10), "Research done.")
     assert stop_blocked(r)
 
 
+def test_end_report_lets_a_research_turn_pass_in_a_session_with_no_brief(tmp_path):
+    # A turn that did no work needs no brief: reading only, and no brief to keep current.
+    r = _end_report(tmp_path, _turn(["Bash"] * 12), "Research done.")
+    assert r.stdout.strip() == ""
+    # Writing the brief is no work of its own that owes another brief.
+    lines = _turn(["Read"]) + [_wrote(BRIEF)]
+    assert _end_report(tmp_path, lines, "Noted.", session="er2").stdout.strip() == ""
+
+
 def test_end_report_threshold_is_tunable(tmp_path):
+    earlier = _turn(["Edit"], prompt="earlier") + [_wrote(BRIEF)]
     r = _end_report(
-        tmp_path, _turn(["Bash"] * 3), "Done.", DEV_HOOKS_END_REPORT_TOOLS="3"
+        tmp_path,
+        earlier + _turn(["Bash"] * 3),
+        "Done.",
+        DEV_HOOKS_END_REPORT_TOOLS="3",
     )
     assert stop_blocked(r)
 
