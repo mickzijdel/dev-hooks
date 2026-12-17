@@ -1542,6 +1542,32 @@ Steps per repo:
 
 ---
 
+## v31 → v32 (mise-action v5.6.0)
+
+**Every stack.** Each CI workflow moves `jdx/mise-action` from v5.2.5 to v5.6.0; nothing else
+changes.
+
+- **v5.4.0 runs only the verified mise binary** (jdx/mise-action#753). v5.2.5 checked
+  `<mise_dir>/bin/mise` against its checksum, then ran `mise` by name. The shims directory came
+  first on PATH, so a `mise` found there ran instead, both inside the action and in later
+  `run: mise …` steps. A poisoned cache could plant one. The action now calls the binary by
+  its absolute path and puts the bin directory ahead of the shims.
+- **v5.2.6 exits after run and post** (#718), so a failed cache restore can no longer hang the
+  job until its timeout. v5.2.7 retries transient download failures (#722).
+- The new inputs (`mise_env`, `min_version`, `cache_tasks`) are opt-in; the templates use none.
+
+Steps per repo:
+
+1. **Bump the stamp** to `DEV_ENV_VERSION = "32"`.
+2. **Repin every `jdx/mise-action` line** in `.github/workflows/*.yml`:
+   ```yaml
+   - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+   ```
+   Keep any trailing comment the line already has after the version. Then run
+   `scripts/check_action_refs.sh` to confirm the SHA is the tag's commit.
+
+---
+
 ## Adding a future version
 
 When the standard changes, bump `../VERSION`, then add a `## vN-1 → vN` section here listing the

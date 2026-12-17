@@ -1,4 +1,4 @@
-# The standard (v31) — full specification
+# The standard (v32) — full specification
 
 The detailed per-artifact requirements behind the summary in `../SKILL.md`. Read this before
 writing or editing any of the standard's files. The version here tracks `../VERSION` (guarded
@@ -6,7 +6,7 @@ by the test suite).
 
 ## Required artifacts
 
-A repo is **compliant at v31** when it has all of:
+A repo is **compliant at v32** when it has all of:
 
 - **`mise.toml`** — `[tools]` pins `hk`, `pkl`, the stack tool (`uv` for Python), `gitleaks`,
   `zizmor` + `actionlint` (GitHub Actions security + correctness checks, added in v18), and (all stacks that run jscpd — Python,
@@ -14,7 +14,7 @@ A repo is **compliant at v31** when it has all of:
   as the stack tool); `[settings] lockfile = true` and `minimum_release_age = "3d"` (3-day
   supply-chain cooldown on `mise upgrade`; `mise install` always reproduces `mise.lock` exactly
   — see "Lockfile & supply-chain verification" in `../SKILL.md`); `[env]` carries the version
-  stamp `DEV_ENV_VERSION = "31"`. Any config path mise reads works (v29): `mise.toml`,
+  stamp `DEV_ENV_VERSION = "32"`. Any config path mise reads works (v29): `mise.toml`,
   `.mise.toml`, `mise/config.toml`, `.config/mise.toml` or `.config/mise/config.toml`, with a pin
   written inline (`ruby = "4.0.9"`) or as a `[tools.ruby]` table with `version = "4.0.9"`. The
   checker, `fleet_roster.sh` and the version-sync gate read the first that exists (the checker
@@ -86,7 +86,8 @@ A repo is **compliant at v31** when it has all of:
   on org-owned repos (the free tier covers exactly 1 repo per org; personal-account repos are
   unaffected, so the failure stays invisible until CI runs on an org repo). The CLI is free
   for every repo and is the same mise.lock-pinned binary the local hk hook runs. The templates
-  pin `jdx/mise-action` v5 (v29), which installs a mise binary at least 24 hours old and keeps
+  pin `jdx/mise-action` v5 (v29), v5.6.0 or later from v32, which runs only the mise binary it
+  verified, installs a mise binary at least 24 hours old and keeps
   its GitHub token inside its own step: every tool a later step runs must be installed by that
   job's mise-action step (in `install_args` when the step narrows it), never lazily by
   `mise exec` or a shim, which would fetch it without a token.
