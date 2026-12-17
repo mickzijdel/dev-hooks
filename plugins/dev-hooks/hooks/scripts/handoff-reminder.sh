@@ -1,9 +1,11 @@
 #!/bin/bash
 # bet: model hands the person (or a colleague) steps it could have done itself
-# sunset: Your move blocks hold only what needs the person's sign-in, decision or hands
-# Stop: block once when the `**Your move:**` block of Claude's last message holds a code
-# block (a command for the person to run) or a colleague's first name (a step handed to
-# someone else), and ask Claude to justify each hand-over or do the step itself. Names come
+# sunset: the asks hold only what needs the person's sign-in, decision or hands
+# Stop: block once when the asks hold a code block (a command for the person to run) or a
+# colleague's first name (a step handed to someone else), and ask Claude to justify each
+# hand-over or do the step itself. The asks are the Waiting on Mick section of the brief
+# written this turn, else (a session that predates it) the old `**Your move:**` block of
+# Claude's last message (hook_helpers.handoff_signals). Names come
 # from DEV_HOOKS_HANDOFF_NAMES (comma-separated; default below). One pass per message
 # (reminder_once_per_stop), so it never loops. Skips headless runs. Opt out with
 # DEV_HOOKS_HANDOFF=false.
@@ -25,4 +27,4 @@ reminder_last_message_check handoff_signals "${NAME_LIST[@]:-}"
 FOUND=$(printf '%s' "$REPLY" | paste -sd, - | sed 's/,/, /g')
 
 reminder_mark_stop
-reminder_emit_stop "[handoff] The Your move block of your last message hands work over ($FOUND). For each step you hand over, name what only Mick or that person can supply (password, sign-in, a one-way decision, hands), and what you searched first (connectors, Claude in Chrome, CLI, the Slack thread, Asana, session transcripts). If you cannot name both, do the step yourself."
+reminder_emit_stop "[handoff] Your asks for the person hand work over ($FOUND). For each step you hand over, name what only Mick or that person can supply (password, sign-in, a one-way decision, hands), and what you searched first (connectors, Claude in Chrome, CLI, the Slack thread, Asana, session transcripts). If you cannot name both, do the step yourself."

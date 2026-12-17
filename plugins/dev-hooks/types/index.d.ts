@@ -45,7 +45,10 @@ export type NudgeRecord = {
 export type NudgeCounts = { fired: number } & Record<NudgeOutcome, number>
 
 // The session-status pane's record of the session, kept in $.state under `statusPane`.
-// yourMove: undefined when the report has no Your move line, which is not the same as "nothing".
+// EndReport is what a turn left for the pane: from a session that predates the brief as the
+// source of status, the labelled lines of its final message (the fallback); from a Summarize
+// press, the brief sections the fork wrote. yourMove: undefined when it states no asks at all,
+// which is not the same as "nothing".
 export type EndReport = { status?: string; doneWhen: string[]; changed: string[]; notChecked: string[]; yourMove?: string[] }
 export type Brief = { doing: string; doneWhen: string[] }
 export type TurnEnd = 'answer' | 'aborted' | 'refusal' | 'error'
@@ -63,6 +66,8 @@ export type TurnRecord = {
   asksQuestion?: boolean
   // An open turn waiting on a question in the chat (AskUserQuestion, the guard dialog).
   asking?: boolean
+  // The turn wrote the status file (isStatusFile) with Write or Edit: its report is the brief.
+  briefed?: boolean
   report?: EndReport | null
   summary?: EndReport
   summaryError?: string

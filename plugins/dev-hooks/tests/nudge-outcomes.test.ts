@@ -202,12 +202,15 @@ test('formatNudgeStats prints one row per hook with its rate', async () => {
   expect(formatNudgeStats([], T)).toBe('Stop nudges · none resolved in the last 7 days')
 })
 
-test('end-report-reminder is acted on when the next reply carries Changed and Your move', async () => {
+test('end-report-reminder is acted on by a brief written after it, or an older session\'s labelled reply', async () => {
   const n = nudge('end-report-reminder')
+  const wrote = facts({ lastEdit: { '/tmp/claude-1/s/x/scratchpad/brief-pane.md': T + 1 } })
+  expect(resolveNudge(n, atStop(wrote, { lastMessage: 'Done.' }))).toEqual({ outcome: 'acted', evidence: 'updated the brief brief-pane.md' })
+  const before = facts({ lastEdit: { '/tmp/claude-1/s/x/scratchpad/brief-pane.md': T - 1 } })
+  expect(resolveNudge(n, atStop(before, { lastMessage: 'Done.' })).outcome).toBe('ignored')
   const report = '**Status:** Done.\n**Changed:** a.py\n**Your move:** nothing'
   expect(resolveNudge(n, atStop(facts(), { lastMessage: report })).outcome).toBe('acted')
-  const missing = resolveNudge(n, atStop(facts(), { lastMessage: '**Changed:** a.py\nAll done.' }))
-  expect([missing.outcome, missing.evidence]).toEqual(['ignored', 'the next reply still has no Your move line'])
+  expect(resolveNudge(n, atStop(facts(), { lastMessage: '**Changed:** a.py\nAll done.' })).outcome).toBe('ignored')
   expect(resolveNudge(n, { facts: facts(), refired: [], atStop: false }).outcome).toBe('unknown')
 })
 

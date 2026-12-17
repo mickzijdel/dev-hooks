@@ -225,6 +225,34 @@ test('a reply with no move block, or a slash command, keeps the ask; a move of n
   expect(store.has('ask:mine')).toBe(false)
 })
 
+test('the brief’s Waiting on Mick is the ask and wins over the reply; - none clears it; no section falls back', async ($, on) => {
+  const store = engine(on, new Map<string, unknown>([['brief:mine', { session: 'mine', path: '/s/scratchpad/brief-x.md' }]]))
+  let brief = '## Waiting on Mick\n1. Merge the branch into main?\n  - Recommend: Yes. Tests pass.\n'
+  on('fs.read', () => ({ value: brief }))
+
+  await turnEnds($, 'Merged nothing yet.\n\n**Your move:** Choose A or B.')
+  const first = store.get('ask:mine') as Ask
+  expect(first.move).toBe('Merge the branch into main?\n\n**Recommend:** Yes. Tests pass.')
+  // The same list at the next turn's end keeps the ask as it was recorded.
+  await turnEnds($, 'Still waiting.')
+  expect((store.get('ask:mine') as Ask).at).toBe(first.at)
+
+  // An ask answered or marked Seen in the pane stays answered while the brief still lists it.
+  store.delete('ask:mine')
+  store.set('handled:mine', first.move)
+  await turnEnds($, 'Noted.')
+  expect(store.has('ask:mine')).toBe(false)
+
+  brief = '## Waiting on Mick\n- none\n'
+  await turnEnds($, '**Your move:** Choose A or B.')
+  expect(store.has('ask:mine')).toBe(false)
+
+  // shortcut: a brief with no Waiting on Mick section leaves the reply's old block in charge.
+  brief = '## State now\nDone.\n'
+  await turnEnds($, '**Your move:** Choose A or B.')
+  expect((store.get('ask:mine') as Ask).move).toBe('Choose A or B.')
+})
+
 test('a session that ends takes its ask, its presence and its unread messages with it', async ($, on) => {
   const store = engine(
     on,

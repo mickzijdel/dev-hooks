@@ -12,7 +12,10 @@ export type Ask = {
   host?: string
   /** When the ask was recorded, in `$.clock.now()` milliseconds. */
   at: number
-  /** `move` is a "Your move" block at the end of a turn; `question` is an open AskUserQuestion dialog. */
+  /**
+   * `move` is the session brief's Waiting on Mick asks at the end of a turn (from a session that predates them, its
+   * reply's old "Your move" block); `question` is an open AskUserQuestion dialog.
+   */
   kind: 'move' | 'question'
   /** What the person must do or decide, as markdown. */
   move: string

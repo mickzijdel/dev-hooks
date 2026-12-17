@@ -1,6 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
-import { moveChoice, parseAsk, questionText, sessionName, statesMove, titleFrom, topicFrom } from '../hooks/parse'
+import { parseWaiting } from '../hooks/brief'
+import { describe } from '../hooks/describe'
+import { briefMove, moveChoice, parseAsk, questionText, sessionName, statesMove, titleFrom, topicFrom } from '../hooks/parse'
 
 test('the model answers with a subject and the minutes of work; a missing number leaves the minutes out', async () => {
   expect(topicFrom('Which login fix to ship.\n45\n')).toEqual({ topic: 'Which login fix to ship', work: 45 })
@@ -114,6 +116,77 @@ test('the title is the last one the transcript holds', async () => {
 test('the context leaves out the brief link', async () => {
   const reply = '**Your move:** Do it.\n\n**Changed:** One file.\n\n**Risk:** None.\n\nBrief: [brief.md](brief.md)'
   expect(parseAsk(reply)?.context).toBe('**Risk:** None.')
+})
+
+const WAITING = [
+  '## State now',
+  'Built the parser.',
+  '## Waiting on Mick',
+  '1. Merge the branch into main?',
+  '  - Recommend: Yes. Tests pass and the reviewer found nothing.',
+  '  - Undo: easy, revert the merge commit.',
+  '2. Choose where the plugin lives.',
+  '    * **Option 1:** dev-hooks — every machine gets it.',
+  '    * Option 2: micks-80k-skills - work laptop only.',
+  '    * **Recommend:** Option 1. Nothing in it is 80k-specific.',
+  '    * Blocks: the install step.',
+  '3. Run `gh auth login` in a terminal.',
+  '## Assumed',
+  '- none',
+].join('\n')
+
+test('the brief lists its asks under Waiting on Mick: a yes-or-no question, a choice and a task', async () => {
+  const asks = parseWaiting(WAITING)
+  expect(asks).toEqual([
+    {
+      text: 'Merge the branch into main?',
+      options: [],
+      recommend: 'Yes. Tests pass and the reviewer found nothing.',
+      undo: 'easy, revert the merge commit.',
+      notes: [],
+    },
+    {
+      text: 'Choose where the plugin lives.',
+      options: [
+        { number: 1, label: 'dev-hooks', what: 'every machine gets it.' },
+        { number: 2, label: 'micks-80k-skills', what: 'work laptop only.' },
+      ],
+      recommend: 'Option 1. Nothing in it is 80k-specific.',
+      blocks: 'the install step.',
+      notes: [],
+    },
+    { text: 'Run `gh auth login` in a terminal.', options: [], notes: [] },
+  ])
+  expect(parseWaiting('## Waiting on Mick\n- none\n')).toEqual([])
+  // No such section: the caller falls back to the reply's old Your move block.
+  expect(parseWaiting('## Path\n- now: x\n')).toBe(null)
+})
+
+test('Waiting on Mick read loosely: a shell comment in a fence, an indented list, numbered options, "Nothing …" asks', async () => {
+  const fenced = '## Waiting on Mick\n1. Run this:\n  ```bash\n  # go to the repo\n  cd /x\n  ```\n2. Merge?\n## Path\n- now: x'
+  expect(parseWaiting(fenced)?.map(a => [a.text, a.notes.length])).toEqual([['Run this:', 4], ['Merge?', 0]])
+  expect(parseWaiting('## Waiting on Mick\n 1. Merge?\n 2. Push?')?.map(a => a.text)).toEqual(['Merge?', 'Push?'])
+  const numbered = parseWaiting('## Waiting on Mick\n1. Choose host.\n   1. dev-hooks — x\n   2. asks — y\n2. Merge?')
+  expect(numbered?.map(a => [a.text, a.options.map(o => o.label)])).toEqual([['Choose host.', ['dev-hooks', 'asks']], ['Merge?', []]])
+  expect(parseWaiting('## Waiting on Mick (2)\n- Nothing else blocks, but approve the deploy?')?.map(a => a.text)).toEqual([
+    'Nothing else blocks, but approve the deploy?',
+  ])
+})
+
+test('one brief ask is drawn as the memo drew a reply’s move; two or more are a batch', async () => {
+  const [yes, choice, task] = parseWaiting(WAITING)!
+  const go = describe(briefMove([yes!])!)
+  expect([go.kind, go.question, go.recommend]).toEqual(['go-ahead', 'Merge the branch into main?', 'Yes. Tests pass and the reviewer found nothing.'])
+  expect(go.facts).toEqual([{ key: 'UNDO', value: 'easy, revert the merge commit.' }])
+  const pick = describe(briefMove([choice!])!)
+  expect([pick.kind, pick.recommended, pick.blocks]).toEqual(['choose', [1], 'the install step.'])
+  expect(pick.options.map(o => o.label)).toEqual(['dev-hooks', 'micks-80k-skills'])
+  const doIt = describe(briefMove([task!])!)
+  expect([doIt.kind, doIt.command]).toEqual(['do', 'gh auth login'])
+  const batch = describe(briefMove([yes!, { ...task!, recommend: 'No. Not yet.' }])!)
+  expect(batch.kind).toBe('batch')
+  expect(batch.items.map(i => i.yes)).toEqual([true, false])
+  expect(briefMove([])).toBe(null)
 })
 
 test('a question lists its options', async () => {

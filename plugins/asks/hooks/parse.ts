@@ -1,4 +1,45 @@
+import type { WaitingAsk } from './brief'
+
 export type ParsedAsk = { move: string; changed: string; context: string }
+
+const ends = (text: string) => (/[.?!]$/.test(text) ? text : `${text}.`)
+const optionLine = (o: WaitingAsk['options'][number]) => `${o.label}${o.what ? ` — ${o.what}` : ''}`
+
+/**
+ * The brief's Waiting on Mick asks written as the move `describe` reads, so the memo draws them as it drew a reply's
+ * "Your move" block: one ask with its options and `**Recommend:**`/`**Blocks:**`/`**Undo:**` lines, or, for two and
+ * more, a batch ("2 asks", then a numbered list) answered item by item. Null when nothing waits.
+ */
+export function briefMove(asks: WaitingAsk[]): ParsedAsk | null {
+  if (asks.length === 0) return null
+  if (asks.length > 1) {
+    const items = asks.map((a, i) =>
+      [
+        `${i + 1}. ${ends(a.text)}`,
+        ...a.notes.map(n => `   ${ends(n)}`),
+        ...a.options.map(o => `   Option ${o.number}: ${ends(optionLine(o))}`),
+        ...(a.recommend ? [`   Recommend: ${ends(a.recommend)}`] : []),
+        ...(a.blocks ? [`   Blocks: ${ends(a.blocks)}`] : []),
+        ...(a.undo ? [`   Undo: ${ends(a.undo)}`] : []),
+      ].join('\n'),
+    )
+    return { move: [`${asks.length} asks; answer each by number.`, ...items].join('\n'), changed: '', context: '' }
+  }
+  const [a] = asks as [WaitingAsk]
+  // "Option 2." in Recommend names the option the memo marks, the way "I recommend 2" did in a reply.
+  const picked = /^option\s*(\d{1,2})\b/i.exec(a.recommend ?? '')?.[1]
+  const intro = a.options.length > 0 && picked ? `${a.text} I recommend ${picked}.` : a.text
+  const labels = [
+    ...(a.recommend ? [`**Recommend:** ${a.recommend}`] : []),
+    ...(a.blocks ? [`**Blocks:** ${a.blocks}`] : []),
+    ...(a.undo ? [`**Undo:** ${a.undo}`] : []),
+  ]
+  const move = [
+    [intro, ...a.notes, ...a.options.map(o => `${o.number}. ${optionLine(o)}`)].join('\n'),
+    ...(labels.length > 0 ? [labels.join('\n')] : []),
+  ].join('\n\n')
+  return { move, changed: '', context: '' }
+}
 
 const DETAILS = /^\s*Details \(skippable\)\s*$/im
 /** The label opens a line: a reply that only mentions it inside a sentence states no move. */

@@ -33,27 +33,35 @@ ask in view: `y` or `n` for a go-ahead, a digit for a choice, `r` to answer in w
 
 ## What an ask is
 
-At the end of each turn the mod reads the reply's `**Your move:**` block with plain code. The
-label must open a line, and a `Brief:` line is left out:
+At the end of each turn the mod reads, with plain code, the `## Waiting on Mick` section of the
+session's brief file: the `brief*.md` in its scratchpad or the `.claude/briefs/*.md` file it last
+wrote with Write or Edit. One numbered line is one ask; its sub-bullets carry the
+recommendation, the options, what it blocks and how to undo it:
 
 ```markdown
-**Your move:** Run the import migration on the rehearsal copy?
-**Recommend:** Yes. This copy is not production.
-**Blocks:** 2 more tasks
-
-**Changed:** The migration script.
-
-**Undo:** Easy. Drop the two columns.
-
-Details (skippable)
-…nothing below this line is read…
+## Waiting on Mick
+1. Merge the branch into main?
+  - Recommend: Yes. Tests pass and the reviewer found nothing.
+  - Undo: easy, revert the merge commit.
+2. Choose where the plugin lives.
+  - Option 1: dev-hooks — every machine gets it.
+  - Option 2: micks-80k-skills — work laptop only.
+  - Recommend: Option 1. Nothing in it is 80k-specific.
+  - Blocks: the install step.
 ```
 
-- No `**Your move:**` block leaves an earlier ask open. A move of "Nothing" closes it.
+- `- none` under the heading closes the session's ask. The same list at the next turn's end keeps
+  the ask as it was (its subject line, its place, a "Not now").
+- One ask is one memo; two or more are a batch, answered item by item.
 - A prompt you type in the session closes its ask. So does the session ending.
 - An open `AskUserQuestion` dialog is listed too, to be answered in its own session.
+- A session started before the brief carried its asks still ends its reply with a
+  `**Your move:**` block (and `**Changed:**`, `**Undo:**` lines above a "Details (skippable)"
+  line). When its brief has no `## Waiting on Mick` heading, or it has no brief, the mod reads
+  that block instead, as it used to: no block leaves an earlier ask open, and a move of
+  "Nothing" closes it.
 
-The session's reply decides the shape of the memo:
+The ask decides the shape of the memo:
 
 | The move | Kind | You answer with |
 |----------|------|-----------------|

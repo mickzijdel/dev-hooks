@@ -6,7 +6,7 @@
 // from what the session facts show happened after it fired.
 import type { Facts, Nudge, NudgeCounts, NudgeOutcome, NudgeRecord } from '../types'
 
-import { endReportMissing } from './status-pane'
+import { endReportMissing, isStatusFile } from './status-pane'
 
 // The hook a Stop command runs, by its script name: `bash ".../review-reminder.sh"` →
 // `review-reminder`. Names hooks without relying on each reason's tag.
@@ -152,11 +152,12 @@ export const resolveNudge = (n: Nudge, ev: NudgeEvidence): Resolution => {
       return acted('passed at the next Stop')
     }
     case 'end-report-reminder': {
-      if (!ev.atStop || ev.lastMessage === undefined) return missed('reply to read')
-      const lacking = endReportMissing(ev.lastMessage)
-      return lacking.length === 0
-        ? acted('the next reply carried Changed and Your move')
-        : { outcome: 'ignored', evidence: `the next reply still has no ${lacking.join(' or ')} line` }
+      const brief = editedSince(ev.facts, n.at, isStatusFile)
+      if (brief) return acted(`updated the brief ${base(brief)}`)
+      // The old labels' shortcut (status-pane.ts): a session that predates the brief.
+      if (ev.atStop && ev.lastMessage !== undefined && endReportMissing(ev.lastMessage).length === 0)
+        return acted('the next reply carried the old Changed and Your move lines')
+      return missed('brief update')
     }
     default:
       return { outcome: 'unknown', evidence: 'no remedy the session facts can show' }

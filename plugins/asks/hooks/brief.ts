@@ -12,6 +12,16 @@
 //   ## Coming up for Mick
 //   - ~1h: review the diff — after the reviewer subagent ends
 //   - none
+//   ## Waiting on Mick
+//   1. Merge the branch into main?
+//     - Recommend: Yes. Tests pass and the reviewer found nothing.
+//     - Undo: easy, revert the merge commit.
+//   2. Choose where the plugin lives.
+//     - Option 1: dev-hooks — every machine gets it.
+//     - Recommend: Option 1. Nothing in it is 80k-specific.
+//     - Blocks: the install step.
+//   (or `- none`). The brief is where a session keeps its status (State now) and its asks:
+//   the session-status and Asks panes read them from here, not from the chat.
 
 // brief*.md in a session's scratchpad, or any file in a repo's .claude/briefs/.
 const STATUS_FILE = /\/(?:scratchpad\/brief[^/]*|\.claude\/briefs\/[^/]+)\.md$/
@@ -38,10 +48,22 @@ const NONE = /^(?:none|nothing)(?:\s.*)?\.?$/i
 
 const strip = (text: string) => text.replace(/\*\*|__/g, '').trim()
 
+const FENCE = /^\s*(?:```|~~~)/
+
+// A `#` line inside a fenced block (a shell comment in a command for Mick) is no heading.
+const headings = (lines: string[]): boolean[] => {
+  let fenced = false
+  return lines.map(line => {
+    if (FENCE.test(line)) fenced = !fenced
+    return !fenced && HEADING.test(line)
+  })
+}
+
 const bounds = (lines: string[], name: RegExp): [number, number] | null => {
-  const start = lines.findIndex(line => name.test(strip(HEADING.exec(line)?.[1] ?? '')))
+  const isHeading = headings(lines)
+  const start = lines.findIndex((line, i) => isHeading[i] && name.test(strip(HEADING.exec(line)?.[1] ?? '')))
   if (start < 0) return null
-  const end = lines.findIndex((line, i) => i > start && HEADING.test(line))
+  const end = isHeading.findIndex((h, i) => i > start && h)
   return [start, end < 0 ? lines.length : end]
 }
 
@@ -62,6 +84,8 @@ export const withoutSection = (text: string, name: RegExp): string => {
 
 export const PATH_HEADING = /^path$/i
 export const COMING_HEADING = /^coming up(?: for \S+)?$/i
+export const STATE_HEADING = /^state now$/i
+export const WAITING_HEADING = /^waiting on\b/i
 
 /** The section's entries: each top-level bullet or line, with the indented lines under it folded in. */
 const entries = (lines: string[]): { text: string; isBullet: boolean }[] => {
@@ -144,6 +168,86 @@ export const parseComingUp = (text: string): Upcoming[] | null => {
     })
   }
   return items
+}
+
+/** The brief's State now, as written. Null when the brief has no such section. */
+export const parseStateNow = (text: string): string | null => {
+  const lines = sectionLines(text, STATE_HEADING)
+  return lines ? lines.join('\n').trim() : null
+}
+
+export type WaitingOption = { number: number; label: string; what: string }
+/** One ask of Waiting on Mick: its numbered line, and the keyed sub-bullets under it. */
+export type WaitingAsk = {
+  text: string
+  options: WaitingOption[]
+  recommend?: string
+  blocks?: string
+  undo?: string
+  /** Sub-lines under the ask that carry no key the format names. */
+  notes: string[]
+}
+
+const NUMBERED = /^(\d{1,2})[.)]\s+(.*)$/
+const SUB_BULLET = /^[-*+]\s+(.*)$/
+// Only a whole line of "none" says nothing waits: "Nothing else blocks, but approve the deploy?" is an ask.
+const NOTHING_WAITS = /^(?:none|nothing(?: waits)?)\.?$/i
+const indentOf = (line: string) => line.length - line.trimStart().length
+// "Recommend: Yes.", "**Recommend:** Yes." (bold is gone by now), "Option 1: dev-hooks — every machine".
+const ASK_KEY = /^(recommend(?:ed|ation)?|blocks?|undo|option\s*(\d{1,2}))\s*:\s*(.*)$/i
+const OPTION_CUT = /\s+(?:—|–|--?)\s+/
+
+const keyed = (ask: WaitingAsk, key: RegExpExecArray) => {
+  const name = (key[1] ?? '').toLowerCase()
+  const value = (key[3] ?? '').trim()
+  if (key[2]) {
+    const cut = OPTION_CUT.exec(value)
+    const label = cut ? value.slice(0, cut.index).trim() : value
+    ask.options.push({ number: Number(key[2]), label, what: cut ? value.slice(cut.index + cut[0].length).trim() : '' })
+  } else if (name.startsWith('recommend')) ask.recommend = value
+  else if (name.startsWith('block')) ask.blocks = value
+  else ask.undo = value
+}
+
+/**
+ * The brief's Waiting on Mick asks, in order. Null when the brief has no such section; empty when it says none.
+ * Read loosely: a line indented past the asks' own numbers is a sub-line, `-` or `*` bullets, bold or plain keys, a
+ * numbered sub-line is an option, and a key line at the start of the line still belongs to the ask above it. A
+ * top-level bullet that is no key is an ask of its own. Lines inside a fenced block are notes of the ask above.
+ */
+export const parseWaiting = (text: string): WaitingAsk[] | null => {
+  const lines = sectionLines(text, WAITING_HEADING)
+  if (!lines) return null
+  const asks: WaitingAsk[] = []
+  // The asks' own numbers sit at the first numbered line's indent (markdown allows up to three spaces).
+  let top: number | undefined
+  let fenced = false
+  for (const line of lines) {
+    if (!line.trim()) continue
+    const last = asks.at(-1)
+    if (FENCE.test(line)) fenced = !fenced
+    if (FENCE.test(line) || fenced) {
+      last?.notes.push(line.trim())
+      continue
+    }
+    const body = strip(line.trim())
+    const number = NUMBERED.exec(body)
+    const isTop = indentOf(line) <= (top ?? 3)
+    if (number && isTop) top ??= indentOf(line)
+    const numbered = number && isTop ? number : null
+    const inner = numbered ? (numbered[2] ?? '') : (SUB_BULLET.exec(body)?.[1] ?? body)
+    const key = ASK_KEY.exec(inner)
+    if (last && !numbered && (key || !isTop || !SUB_BULLET.test(body))) {
+      if (key) keyed(last, key)
+      // A numbered sub-line is an option: "  1. dev-hooks — every machine".
+      else if (number) keyed(last, ASK_KEY.exec(`Option ${number[1]}: ${number[2] ?? ''}`)!)
+      else last.notes.push(inner)
+      continue
+    }
+    if (!numbered && NOTHING_WAITS.test(inner)) continue
+    asks.push({ text: inner, options: [], notes: [] })
+  }
+  return asks
 }
 
 const UNITS: [RegExp, number][] = [

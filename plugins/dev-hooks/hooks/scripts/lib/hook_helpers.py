@@ -14,6 +14,7 @@ Import from a heredoc by passing this directory as an argv:
 import datetime
 import fnmatch
 import glob
+import inspect
 import itertools
 import json
 import os
@@ -863,6 +864,68 @@ def turn_activity(transcript_path):
     return calls, edits
 
 
+# A session's brief: brief*.md in its scratchpad, or any file in a repo's .claude/briefs/.
+# brief.ts's STATUS_FILE, pinned by test_status_pane_parity.py.
+BRIEF_FILE_RE = re.compile(r"/(?:scratchpad/brief[^/]*|\.claude/briefs/[^/]+)\.md$")
+_BRIEF_WRITERS = {"Write", "Edit", "MultiEdit"}
+
+
+def turn_brief(transcript_path):
+    """The brief file the main thread last wrote with Write or Edit since the current turn
+    opened ("" when none): where the session keeps its status and its asks. A write whose
+    result was an error (denied, an Edit that matched nothing) doesn't count."""
+    writes, failed = [], set()
+    for line in _transcript_lines(transcript_path):
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(rec, dict) or rec.get("isSidechain"):
+            continue
+        if _opens_turn(rec):
+            writes, failed = [], set()
+        elif rec.get("type") == "assistant":
+            for block in _tool_use_blocks(line):
+                path = (block.get("input") or {}).get("file_path")
+                if (
+                    block.get("name") in _BRIEF_WRITERS
+                    and isinstance(path, str)
+                    and BRIEF_FILE_RE.search(path)
+                ):
+                    writes.append((block.get("id"), path))
+        elif rec.get("type") == "user":
+            content = (rec.get("message") or {}).get("content")
+            for b in content if isinstance(content, list) else []:
+                if isinstance(b, dict) and b.get("is_error"):
+                    failed.add(b.get("tool_use_id"))
+    return next((p for i, p in reversed(writes) if i is None or i not in failed), "")
+
+
+_HEADING_RE = re.compile(r"^\s*#{1,6}\s+(.*)$")
+
+
+def waiting_section(text):
+    """The lines under a brief's "## Waiting on …" heading, up to the next heading. A `#`
+    line inside a fenced block (a shell comment) is no heading. brief.ts's sectionLines."""
+    found, fenced, inside = [], False, False
+    for line in text.splitlines():
+        if re.match(r"^\s*(```|~~~)", line):
+            fenced = not fenced
+        heading = None if fenced else _HEADING_RE.match(line)
+        if heading:
+            name = heading.group(1).replace("**", "").replace("__", "").strip()
+            if inside:
+                break
+            inside = bool(re.match(r"waiting on\b", name, re.IGNORECASE))
+            continue
+        if inside:
+            found.append(line)
+    return "\n".join(found)
+
+
+# shortcut: the labels below are how a closing message reported before the brief carried
+# status and asks; end-report-reminder still lets them pass for sessions started before.
+# Sunset: drop with turn_reported once no running session writes them (by 2027-01-31).
 _END_REPORT_LINES = {
     "Changed": r"(?:what\s+(?:i\s+)?)?changed",
     "Your move": r"your\s+move",
@@ -1185,11 +1248,19 @@ def your_move_block(text):
     return ""
 
 
-def handoff_signals(text, *names):
-    """What in `text`'s Your move block hands work over: a code block for the person to
-    run, or a colleague's first name (`names`, else HANDOFF_NAMES). [] when nothing does."""
+def handoff_signals(text, *names, payload=None):
+    """What hands work over in the asks: the Waiting on Mick section of the brief written
+    this turn (from the Stop `payload`'s transcript), else `text`'s old Your move block. A
+    code block for the person to run, or a colleague's first name (`names`, else
+    HANDOFF_NAMES). [] when nothing does."""
     names = names or HANDOFF_NAMES
-    block = your_move_block(text)
+    brief = turn_brief((payload or {}).get("transcript_path") or "")
+    try:
+        with open(brief, encoding="utf-8") as f:
+            block = waiting_section(f.read())
+    except OSError:
+        block = ""
+    block = block or your_move_block(text)
     if not block:
         return []
     found = []
@@ -1293,13 +1364,18 @@ def premortem_ask(text):
 
 def last_message_check(payload_path, check, *args):
     """Run `check` (a function name in this module) on the Stop payload's last assistant
-    message, falling back to the transcript's; print one result per line."""
+    message, falling back to the transcript's; print one result per line. A check that
+    takes a `payload` keyword also gets the payload."""
     with open(payload_path, encoding="utf-8") as f:
         payload = json.load(f)
     last = payload.get("last_assistant_message") or last_turn_text(
         payload.get("transcript_path") or ""
     )
-    result = globals()[check](last, *args) if last else ""
+    fn = globals()[check]
+    extra = (
+        {"payload": payload} if "payload" in inspect.signature(fn).parameters else {}
+    )
+    result = fn(last, *args, **extra) if last else ""
     if isinstance(result, str):
         result = [result] if result else []
     print("\n".join(result))
