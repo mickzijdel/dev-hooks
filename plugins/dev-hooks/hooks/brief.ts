@@ -116,7 +116,8 @@ const waitingBounds = (lines: string[]): [number, number][] => {
   const person = allBounds(lines, COMING_HEADING).map(c => COMING_FOR.exec(c.title)?.[1]).find(Boolean)
   const named = person ? all.filter(s => new RegExp(`^waiting on ${escaped(person)}\\b`, 'i').test(s.title)) : []
   const own = all.filter(s => OWN_WAITING.test(s.title))
-  const chosen = named.length > 0 ? named.slice(0, 1) : all.length <= 1 ? all : own.length > 0 ? own.slice(0, 1) : all
+  // Two sections under the same heading are both read: a brief that asks twice still asks.
+  const chosen = named.length > 0 ? named : all.length <= 1 ? all : own.length > 0 ? own : all
   return chosen.map(s => s.at)
 }
 
@@ -237,11 +238,16 @@ export type WaitingAsk = {
 
 const NUMBERED = /^(\d{1,2})[.)]\s+(.*)$/
 const SUB_BULLET = /^[-*+]\s+(.*)$/
-// A whole line of "none" is passed over; a lone item opening with it (SAYS_NONE) empties the list.
-// Beside other asks, "Nothing else blocks, but approve the deploy?" is an ask.
+// A whole line of "none" is passed over; a lone short unnumbered item opening with it ("None — all done.") empties
+// the list. One that asks something ("Nothing merges until you approve the PR — approve?") is an ask, and so is
+// "Nothing else blocks, but approve the deploy?" beside other asks. hook_helpers.waiting_has_asks mirrors this.
 const NOTHING_WAITS = /^(?:none|nothing(?: waits)?)\.?$/i
 const SAYS_NONE = /^(?:none|nothing)\b/i
+const SAYS_NONE_WORDS = 6
+const saysNone = (item: string) =>
+  SAYS_NONE.test(item) && !item.includes('?') && item.split(/\s+/).length <= SAYS_NONE_WORDS
 const CHECKBOX = /^\[[ xX]\]\s+/
+const CHECKED = /^\[[xX]\]\s+/
 const indentOf = (line: string) => line.length - line.trimStart().length
 // "Recommend: Yes.", "**Recommend:** Yes." (bold is gone by now), "Option 1: dev-hooks — every machine".
 const ASK_KEY = /^(recommend(?:ed|ation)?|blocks?|undo|option\s*(\d{1,2}))\s*:\s*(.*)$/i
@@ -263,9 +269,10 @@ const keyed = (ask: WaitingAsk, key: RegExpExecArray) => {
  * The brief's Waiting on Mick asks, in order. Null when the brief has no such section; empty when it says none.
  * Read loosely: a line indented past the asks' own numbers is a sub-line, `-` or `*` bullets, bold or plain keys, a
  * numbered sub-line is an option, and a key line at the start of the line still belongs to the ask above it. A
- * top-level bullet that is no key is an ask of its own; its `[ ]` checkbox goes. Lines inside a fenced block are
- * notes of the ask above. A key line before any ask is passed over, and a lone item that opens with "none" or
- * "nothing" ("None — all done.") says nothing waits. The section is the person's, by waitingLines' rule.
+ * top-level bullet that is no key is an ask of its own; its `[ ]` checkbox goes, and a checked `[x]` item is done,
+ * so it and its sub-lines are passed over. Lines inside a fenced block are notes of the ask above. An unnumbered key
+ * line before any ask is passed over, and a lone short item that opens with "none" or "nothing" and asks nothing
+ * ("None — all done.") says nothing waits. The section is the person's, by waitingLines' rule.
  */
 export const parseWaiting = (text: string): WaitingAsk[] | null => {
   const lines = waitingLines(text)
@@ -274,7 +281,8 @@ export const parseWaiting = (text: string): WaitingAsk[] | null => {
   // The asks' own numbers sit at the first numbered line's indent (markdown allows up to three spaces).
   let top: number | undefined
   let fenced = false
-  let saysNone = false
+  let none = false
+  let checked = false
   for (const line of lines) {
     if (!line.trim()) continue
     const last = asks.at(-1)
@@ -288,21 +296,26 @@ export const parseWaiting = (text: string): WaitingAsk[] | null => {
     const isTop = indentOf(line) <= (top ?? 3)
     if (number && isTop) top ??= indentOf(line)
     const numbered = number && isTop ? number : null
-    const inner = (numbered ? (numbered[2] ?? '') : (SUB_BULLET.exec(body)?.[1] ?? body)).replace(CHECKBOX, '')
+    const raw = numbered ? (numbered[2] ?? '') : (SUB_BULLET.exec(body)?.[1] ?? body)
+    const inner = raw.replace(CHECKBOX, '')
     const key = ASK_KEY.exec(inner)
-    if (!last && key) continue
-    if (last && !numbered && (key || !isTop || !SUB_BULLET.test(body))) {
+    const sub = !numbered && (key || !isTop || !SUB_BULLET.test(body))
+    if (sub && checked) continue
+    if (!last && key && !numbered) continue
+    if (last && sub) {
       if (key) keyed(last, key)
       // A numbered sub-line is an option: "  1. dev-hooks — every machine".
       else if (number) keyed(last, ASK_KEY.exec(`Option ${number[1]}: ${number[2] ?? ''}`)!)
       else last.notes.push(inner)
       continue
     }
+    checked = CHECKED.test(raw)
+    if (checked) continue
     if (!numbered && NOTHING_WAITS.test(inner)) continue
-    if (asks.length === 0) saysNone = !numbered && SAYS_NONE.test(inner)
+    if (asks.length === 0) none = !numbered && saysNone(inner)
     asks.push({ text: inner, options: [], notes: [] })
   }
-  return asks.length === 1 && saysNone ? [] : asks
+  return asks.length === 1 && none ? [] : asks
 }
 
 const UNITS: [RegExp, number][] = [

@@ -845,9 +845,23 @@ def _opens_turn(rec):
     return isinstance(content, str)
 
 
+# Tools that only read: a turn that calls nothing else acted on nothing.
+_READ_ONLY_TOOLS = {
+    "Read",
+    "Grep",
+    "Glob",
+    "LS",
+    "ToolSearch",
+    "WebFetch",
+    "WebSearch",
+    "NotebookRead",
+}
+
+
 def turn_activity(transcript_path):
-    """(tool calls, file edits) the main thread made since the current turn opened."""
-    calls = edits = 0
+    """(tool calls, calls to tools that do more than read) the main thread made since the
+    current turn opened."""
+    calls = acts = 0
     for line in _transcript_lines(transcript_path):
         try:
             rec = json.loads(line)
@@ -856,12 +870,12 @@ def turn_activity(transcript_path):
         if not isinstance(rec, dict):
             continue
         if _opens_turn(rec):
-            calls = edits = 0
+            calls = acts = 0
         elif rec.get("type") == "assistant" and not rec.get("isSidechain"):
             for block in _tool_use_blocks(line):
                 calls += 1
-                edits += block.get("name") in _EDIT_TOOLS
-    return calls, edits
+                acts += block.get("name") not in _READ_ONLY_TOOLS
+    return calls, acts
 
 
 # A session's brief: brief.md or brief-<topic>.md in its scratchpad, or any .md right under
@@ -873,8 +887,8 @@ _BRIEF_WRITERS = {"Write", "Edit", "MultiEdit"}
 
 
 def brief_activity(transcript_path):
-    """(the brief file written this turn or "", whether the session ever wrote one, the
-    main thread's file edits this turn other than to a brief). Briefs are written with
+    """(the brief file written this turn or "", the brief file the session last wrote or
+    "", the main thread's file edits this turn other than to a brief). Briefs are written with
     Write or Edit by the main thread; a write whose result was an error (denied, an Edit
     that matched nothing) doesn't count."""
     writes, failed, other_edits = [], set(), 0
@@ -903,7 +917,12 @@ def brief_activity(transcript_path):
                     failed.add(b.get("tool_use_id"))
     ok = [(n, p) for n, (i, p) in enumerate(writes) if i is None or i not in failed]
     this_turn = next((p for n, p in reversed(ok) if n >= turn_from), "")
-    return this_turn, bool(ok), other_edits
+    return this_turn, ok[-1][1] if ok else "", other_edits
+
+
+def brief_still_asks(brief):
+    """Whether the brief at `brief` still lists an ask under the person's Waiting on."""
+    return bool(brief) and bool(_brief_waiting(brief))
 
 
 def turn_brief(transcript_path):
@@ -959,13 +978,69 @@ def waiting_section(text):
         for s in waiting
         if re.match(r"waiting on (?:mick|me|you)\b", s[0], re.IGNORECASE)
     ]
+    # Two sections under the same heading are both read.
     if named:
-        chosen = named[:1]
+        chosen = named
     elif len(waiting) <= 1:
         chosen = waiting
     else:
-        chosen = own[:1] or waiting
+        chosen = own or waiting
     return "\n".join(line for _, lines in chosen for line in lines)
+
+
+_W_NUMBERED_RE = re.compile(r"^(\d{1,2})[.)]\s+(.*)$")
+_W_SUB_BULLET_RE = re.compile(r"^[-*+]\s+(.*)$")
+_W_NOTHING_WAITS_RE = re.compile(r"^(?:none|nothing(?: waits)?)\.?$", re.IGNORECASE)
+_W_SAYS_NONE_RE = re.compile(r"^(?:none|nothing)\b", re.IGNORECASE)
+_W_CHECKBOX_RE = re.compile(r"^\[[ xX]\]\s+")
+_W_CHECKED_RE = re.compile(r"^\[[xX]\]\s+")
+_W_ASK_KEY_RE = re.compile(
+    r"^(recommend(?:ed|ation)?|blocks?|undo|option\s*(\d{1,2}))\s*:", re.IGNORECASE
+)
+
+
+def waiting_has_asks(text):
+    """Whether the brief `text`'s Waiting on section holds an ask: brief.ts's parseWaiting
+    returning a non-empty list, by the same reading (pinned by tests/waiting-cases.ts)."""
+    asks, top, fenced, none, checked = 0, None, False, False, False
+    for line in waiting_section(text).splitlines():
+        if not line.strip():
+            continue
+        if _FENCE_RE.match(line) and not _ONE_LINE_FENCE_RE.match(line):
+            fenced = not fenced
+        if _FENCE_RE.match(line) or fenced:
+            continue
+        parts = re.split(r"(`[^`]*`)", line.strip())
+        body = "".join(
+            p if i % 2 else re.sub(r"\*\*|__", "", p) for i, p in enumerate(parts)
+        )
+        indent = len(line) - len(line.lstrip())
+        number = _W_NUMBERED_RE.match(body)
+        is_top = indent <= (3 if top is None else top)
+        if number and is_top and top is None:
+            top = indent
+        numbered = number if number and is_top else None
+        bullet = _W_SUB_BULLET_RE.match(body)
+        raw = numbered.group(2) if numbered else (bullet.group(1) if bullet else body)
+        inner = _W_CHECKBOX_RE.sub("", raw)
+        key = _W_ASK_KEY_RE.match(inner)
+        sub = not numbered and (key or not is_top or not bullet)
+        if (sub and checked) or (not asks and key and not numbered):
+            continue
+        if asks and sub:
+            continue
+        checked = bool(_W_CHECKED_RE.match(raw))
+        if checked or (not numbered and _W_NOTHING_WAITS_RE.match(inner)):
+            continue
+        if not asks:
+            none = (
+                not numbered
+                and bool(_W_SAYS_NONE_RE.match(inner))
+                and "?" not in inner
+                and len(inner.split()) <= 6
+            )
+        asks += 1
+    return asks > 1 or (asks == 1 and not none)
 
 
 # shortcut: the labels below are how a closing message reported before the brief carried
@@ -1293,21 +1368,21 @@ def your_move_block(text):
     return ""
 
 
-_ASK_LINE_RE = re.compile(
-    r"^\s*(?:\d+[.)]|[-*+])\s+(?!(?:none|nothing)\b)\S", re.IGNORECASE | re.MULTILINE
-)
+def _brief_waiting(brief):
+    """The person's Waiting on section of the brief at `brief`, "" when there is none or
+    it lists no ask (`- none`)."""
+    try:
+        with open(brief, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return ""
+    return waiting_section(text) if waiting_has_asks(text) else ""
 
 
 def turn_waiting(payload):
     """The person's Waiting on section of the brief written this turn (from the Stop
     `payload`'s transcript), "" when there is none or it lists no ask (`- none`)."""
-    brief = turn_brief((payload or {}).get("transcript_path") or "")
-    try:
-        with open(brief, encoding="utf-8") as f:
-            block = waiting_section(f.read())
-    except OSError:
-        return ""
-    return block if _ASK_LINE_RE.search(block) else ""
+    return _brief_waiting(turn_brief((payload or {}).get("transcript_path") or ""))
 
 
 def handoff_signals(text, *names, payload=None):
@@ -1383,13 +1458,19 @@ def premortem_ask(text, payload=None):
     """Why `text` puts a non-trivial plan, design or batch of decisions to the person
     for a yes ("" when it doesn't): a batch of asks ("Three asks") in the ask, or a
     question naming a plan word, three or more list items and a yes-shaped word. The ask
-    is the Your move block, else the asks of the brief written this turn (read as that
-    block), else the last lines. Code blocks, quotes and the Changed block don't count."""
-    asks = turn_waiting(payload)
-    if asks and not your_move_block(text):
+    is the Your move block, else the last lines; when that finds nothing, the asks of the
+    brief written this turn are read as the Your move block and the check runs again.
+    Code blocks, quotes and the Changed block don't count."""
+    found = _premortem_reason(text)
+    asks = "" if found or your_move_block(text) else turn_waiting(payload)
+    if asks:
         # An ask's sub-bullets (Recommend:, Option N:) are its lines, not list items.
         asks = re.sub(r"^\s+[-*+]\s+", "", asks, flags=re.MULTILINE)
-        text = f"{text}\n\n**Your move:**\n{asks}"
+        found = _premortem_reason(f"{text}\n\n**Your move:**\n{asks}")
+    return found
+
+
+def _premortem_reason(text):
     prose = _CODE_FENCE_RE.sub("", text)
     if len(prose.strip()) < PREMORTEM_MIN_CHARS:
         return ""

@@ -478,16 +478,13 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // A prompt the person wrote answers whatever this session was waiting for, wherever they wrote it. A slash
-  // command, a notification or another session's message does not.
+  // A prompt the person wrote clears whatever this session was waiting for, wherever they wrote it; the turn's end
+  // reads the brief again, since typing may be about something else (only a pane answer or Seen marks it handled;
+  // end-report-reminder.sh asks the model to drop an ask the turn acted on). A slash command, a notification or
+  // another session's message does not clear it.
   on('prompt.submit', async ($, e, next) => {
     const isPerson = ['composer', 'bridge', 'sdk'].includes(e.origin.kind) && !e.command && !e.isMeta
-    if (isPerson) {
-      const session = await $.session.id()
-      const showing = (await $.store.get(askKey(session))) as Ask | undefined
-      if (showing && !showing.later) await markHandled($, showing).catch(() => undefined)
-      await clear($, session).catch(() => undefined)
-    }
+    if (isPerson) await clear($, await $.session.id()).catch(() => undefined)
 
     return next(e)
   })

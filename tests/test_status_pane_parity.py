@@ -61,7 +61,7 @@ def test_handoff_picks_the_waiting_section_as_the_panes_do():
     # heading's name, else Mick/me/you, else all of them); the handoff hook must pick the same.
     sys.dont_write_bytecode = True
     sys.path.insert(0, str(HOOKS / "lib"))
-    from hook_helpers import waiting_section
+    from hook_helpers import waiting_has_asks, waiting_section
 
     source = (DEV_HOOKS / "tests" / "waiting-cases.ts").read_text()
     cases = json.loads(re.search(r"= (\[.*\])\s*$", source, re.DOTALL).group(1))
@@ -70,6 +70,8 @@ def test_handoff_picks_the_waiting_section_as_the_panes_do():
         assert waiting_section(case["text"]) == "\n".join(case["lines"] or []), case[
             "name"
         ]
+        if "asks" in case:
+            assert waiting_has_asks(case["text"]) == case["asks"], case["name"]
 
 
 def test_asks_reads_briefs_as_the_status_pane_does():

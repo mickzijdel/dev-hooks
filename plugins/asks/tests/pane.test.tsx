@@ -238,9 +238,17 @@ test('the brief’s Waiting on Mick is the ask and wins over the reply; - none c
   await turnEnds($, 'Still waiting.')
   expect((store.get('ask:mine') as Ask).at).toBe(first.at)
 
-  // An ask the person answered (here by typing) stays answered while the brief is not rewritten…
+  // A typed prompt clears the ask, and the turn's end reads it again from the brief: typing
+  // is not an answer the pane can trust (it may be about something else).
   await $.prompt.submit({ text: 'Yes, merge.', origin: { kind: 'composer' }, wait: false })
   expect(store.has('ask:mine')).toBe(false)
+  expect(store.has('handled:mine')).toBe(false)
+  await turnEnds($, 'Noted.')
+  expect((store.get('ask:mine') as Ask).move).toBe(first.move)
+
+  // An ask answered in the pane stays answered while the brief is not rewritten…
+  store.delete('ask:mine')
+  store.set('handled:mine', { session: 'mine', move: first.move, writes: 0 })
   await turnEnds($, 'Noted.')
   expect(store.has('ask:mine')).toBe(false)
   // …and a rewritten brief that still lists it, or asks it again, makes it live again.

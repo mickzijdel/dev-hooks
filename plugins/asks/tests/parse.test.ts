@@ -182,10 +182,19 @@ test('emphasis goes outside inline code only, so a command keeps its ** and __',
   )
 })
 
-test('nothing waits: a lone none/nothing item, a key before any ask, a checkbox', async () => {
+test('nothing waits: a lone short none/nothing item, a key before any ask, a checked item', async () => {
   for (const only of ['None — all done.', '- nothing waits on you', '* None.'])
     expect(parseWaiting(`## Waiting on Mick\n${only}`)).toEqual([])
-  expect(parseWaiting('## Waiting on Mick\n- Recommend: Yes.\n- [ ] Merge?\n- [x] Push?')?.map(a => a.text)).toEqual(['Merge?', 'Push?'])
+  expect(
+    parseWaiting('## Waiting on Mick\n- Recommend: Yes.\n- [ ] Merge?\n- [x] Push?\n  - Recommend: yes')?.map(a => a.text),
+  ).toEqual(['Merge?'])
+  // A lone none/nothing item that asks something, or runs long, is an ask.
+  for (const only of [
+    '- Nothing merges until you approve the PR — approve?',
+    'None of the tests cover the migration; add them before merge?',
+    '- Nothing has been deployed to production yet, so the flag is safe',
+  ])
+    expect(parseWaiting(`## Waiting on Mick\n${only}`)?.length).toBe(1)
 })
 
 test('a batch punctuates prose lines only: not a fence, a line in it, or one ending in a colon', async () => {

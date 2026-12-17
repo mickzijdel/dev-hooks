@@ -50,16 +50,20 @@ recommendation, the options, what it blocks and how to undo it:
   - Blocks: the install step.
 ```
 
-- `- none` under the heading (or a lone item opening with "none" or "nothing") closes the
-  session's ask. The same list at the next turn's end keeps the ask as it was (its subject line,
-  its place, a "Not now").
+- `- none` under the heading closes the session's ask, and so does a lone short unnumbered item
+  that opens with "none" or "nothing" and has no question mark ("None — all done."). A checked
+  `- [x]` item is done and is not an ask. The same list at the next turn's end keeps the ask as
+  it was (its subject line, its place, a "Not now").
 - Whose section: the one named in the brief's `## Coming up for <name>` heading; else the only
-  `## Waiting on …` heading; else `Waiting on Mick`, `me` or `you`; else all of them merged.
+  `## Waiting on …` heading; else `Waiting on Mick`, `me` or `you`; else all of them merged. Two
+  sections with the chosen heading are both read.
 - One ask is one memo; two or more are a batch, answered item by item. A choice inside a batch
   can only be answered yes or no; its options show as text.
-- A prompt you type in the session closes its ask. So does the session ending. An ask you
-  answered (in the pane, with Seen, or by typing while it showed) stays closed until the session
-  next writes its brief; after that write, an ask the brief still lists is open again.
+- A prompt you type in the session closes its ask until that turn ends; then the brief is read
+  again, so an ask it still lists comes back (with dev-hooks installed, a turn that acted on
+  your reply is told to update the brief). The session ending closes it too. An ask you answered
+  in the pane or with Seen stays closed until the session next writes its brief; after that
+  write, an ask the brief still lists is open again.
 - Two sessions that write the same `.claude/briefs/<topic>.md` both show its asks.
 - An open `AskUserQuestion` dialog is listed too, to be answered in its own session.
 - A session started before the brief carried its asks still ends its reply with a

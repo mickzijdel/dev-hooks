@@ -6976,6 +6976,31 @@ def test_end_report_lets_a_research_turn_pass_in_a_session_with_no_brief(tmp_pat
     assert _end_report(tmp_path, lines, "Noted.", session="er2").stdout.strip() == ""
 
 
+def _stale_brief(tmp_path, waiting):
+    brief = tmp_path / "scratchpad" / "brief-er.md"
+    brief.parent.mkdir(exist_ok=True)
+    brief.write_text(f"## State now\nx\n## Waiting on Mick\n{waiting}\n")
+    return _turn(["Edit"], prompt="earlier") + [_wrote(str(brief))]
+
+
+def test_end_report_fires_when_a_turn_acts_on_a_brief_that_still_asks(tmp_path):
+    # Mick answered in chat; the turn acted (one Bash) but left the brief's ask standing.
+    earlier = _stale_brief(tmp_path, "1. Merge the PR?")
+    r = _end_report(tmp_path, earlier + _turn(["Read", "Bash"]), "Merged.")
+    assert stop_blocked(r)
+    assert "did not update the session brief" in _reason(r).splitlines()[0]
+
+
+def test_end_report_lets_a_question_turn_pass_on_a_brief_that_still_asks(tmp_path):
+    earlier = _stale_brief(tmp_path, "1. Merge the PR?")
+    lines = earlier + _turn(["Read", "Grep", "Glob", "ToolSearch"])
+    assert _end_report(tmp_path, lines, "It reads the file.").stdout.strip() == ""
+    # Nothing waits: acting on the brief owes no update below the threshold.
+    earlier = _stale_brief(tmp_path, "- none")
+    r = _end_report(tmp_path, earlier + _turn(["Bash"]), "Ran.", session="er2")
+    assert r.stdout.strip() == ""
+
+
 def test_end_report_threshold_is_tunable(tmp_path):
     earlier = _turn(["Edit"], prompt="earlier") + [_wrote(BRIEF)]
     r = _end_report(
@@ -7439,6 +7464,15 @@ def test_premortem_reads_the_asks_in_the_brief_written_this_turn(tmp_path):
     r = _premortem(tmp_path, _PM_PLAN_PROSE, lines=lines)
     assert stop_blocked(r)
     assert "puts a plan with" in _reason(r)
+
+
+def test_premortem_a_plan_in_the_message_wins_over_the_brief_asks(tmp_path):
+    # The message asks for a yes on its plan; the brief holds an unrelated routine ask.
+    plan = _PM_PLAN_PROSE + "\n\nShall I go ahead with this migration plan?"
+    lines = _brief_turn(tmp_path, "1. Review the PR for the parser fix?")
+    r = _premortem(tmp_path, plan, lines=lines)
+    assert stop_blocked(r)
+    assert "puts a migration with" in _reason(r)
 
 
 def test_premortem_a_brief_with_nothing_waiting_changes_nothing(tmp_path):

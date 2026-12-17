@@ -2,7 +2,8 @@
 # bet: model closes a working turn without bringing the session brief up to date, so the panes show stale status and asks
 # sunset: work turns reliably write the brief (State now, Path, Waiting on Mick) unprompted
 # Stop: on a turn that did work (a file edit other than to the brief, or
-# DEV_HOOKS_END_REPORT_TOOLS tool calls, default 10, in a session that has written a brief),
+# DEV_HOOKS_END_REPORT_TOOLS tool calls, default 10, in a session that has written a brief,
+# or one call to a tool that does more than read while the brief still lists an ask),
 # block when the main thread wrote no brief file this turn with Write or Edit (brief.md or
 # brief-<topic>.md in a scratchpad, or .claude/briefs/*.md: hook_helpers.brief_activity). A
 # read-only turn in a session with no brief passes. The brief is
@@ -28,16 +29,28 @@ OWED=$(
 import json, sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
-from hook_helpers import brief_activity, end_report_missing, turn_activity, turn_reported
+from hook_helpers import (
+    brief_activity,
+    brief_still_asks,
+    end_report_missing,
+    turn_activity,
+    turn_reported,
+)
 with open(sys.argv[2], encoding="utf-8") as f:
     payload = json.load(f)
 last = payload.get("last_assistant_message") or ""
 path = payload.get("transcript_path") or ""
-calls, _ = turn_activity(path)
-wrote_now, has_brief, edits = brief_activity(path)
-# Work: a file edit other than to the brief, or a long turn in a session that keeps a brief.
+calls, acts = turn_activity(path)
+wrote_now, brief, edits = brief_activity(path)
+# Work: a file edit other than to the brief, a long turn in a session that keeps a brief,
+# or any call that does more than read while the brief still lists an ask (the person may
+# have answered it in chat, and the Asks pane shows it again until the brief drops it).
 # A read-only turn in a session with no brief needs none.
-worked = edits or (has_brief and calls >= int(sys.argv[3]))
+worked = (
+    edits
+    or (brief and calls >= int(sys.argv[3]))
+    or (acts and brief_still_asks(brief))
+)
 if last and worked and not wrote_now:
     # shortcut: a session started before the brief carried status still closes with Changed
     # and Your move lines (or one line after such a report); let it through. Sunset: drop

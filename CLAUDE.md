@@ -250,10 +250,13 @@ the `## Waiting on Mick` section of the brief it last wrote (`briefAsk`: `parseW
 `hooks/brief.ts`, then `briefMove` in `hooks/parse.ts` writes the asks as the move markdown
 `describe` already reads: one ask, or a batch for two and more), so the memo's rendering did
 not change; `- none` clears the ask, and an unchanged list keeps the stored ask. An ask the
-person answered (pane answer, Seen, or a typed prompt while it showed) is kept as
+person answered in the pane (an answer or Seen) is kept as
 `handled:<session>` with the brief's write count at that moment (`writes` on `brief:<session>`,
 counted by `noteBrief`); it is hidden only until the next brief write, after which an ask the
-brief still lists is live again. `present()` prunes `handled:` with `here:` and `brief:`. A brief with no
+brief still lists is live again. A typed prompt only clears the ask, and the turn's end reads
+the brief again: typing may be about something else. dev-hooks' `end-report-reminder.sh`
+covers the stale case: a turn that called a tool that does more than read, while the brief it
+last wrote still lists an ask, must write the brief again. `present()` prunes `handled:` with `here:` and `brief:`. A brief with no
 such heading, or no brief, falls back to the reply's old `**Your move:**` block (`parseAsk`, a
 marked shortcut for sessions that predate the brief). `hooks/describe.ts` derives the memo's
 kind, question, options and fact rows by plain code; both are pure and unit-tested directly,
