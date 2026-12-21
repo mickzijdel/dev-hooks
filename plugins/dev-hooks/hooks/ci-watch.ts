@@ -94,6 +94,11 @@ export const gitDir = (command: string, cwd: string, sub: string): string => {
 
 export const pushDir = (command: string, cwd: string): string => gitDir(command, cwd, 'push')
 
+// Whether a `git push` runs as a command of its own, not only inside quoted text: the
+// check for a push that left no output to show it ran.
+export const runsGitPush = (command: string): boolean =>
+  shellCommands(command).some(({ text }) => gitOptions(text, 'push') !== null)
+
 // Options of `git push` that take the next word as their value.
 const VALUE_OPTIONS = new Set(['-o', '--push-option', '--receive-pack', '--exec'])
 

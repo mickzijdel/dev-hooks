@@ -38,6 +38,7 @@ import {
   isDryRun,
   isGitPush,
   isQuietPush,
+  runsGitPush,
   parseHeadPrs,
   parsePushOutput,
   parseRuns,
@@ -675,7 +676,8 @@ async function commandRemotes($: EngineInterface, root: string, command: string)
 
 // The commits a push sent to GitHub and where it sent them, from its output. Refs whose
 // `To` line was cut (`| tail -1`) go to the remotes the command names; a quiet push (`-q`)
-// prints no ref lines, so it falls back to HEAD.
+// prints no ref lines, and a push moved to the background reaches this hook with no output
+// at all, so both fall back to HEAD.
 async function pushTargets($: EngineInterface, command: string, output: string): Promise<{ repo: string; sha: string }[]> {
   const root = await git($, pushDir(command, await $.session.cwd()), 'rev-parse', '--show-toplevel')
   if (root === null) return []
@@ -684,8 +686,9 @@ async function pushTargets($: EngineInterface, command: string, output: string):
 
   const sections = parsePushOutput(output)
   // No ref lines: up to date, or no push ran at all (the command only mentioned one), unless
-  // a quiet push hid them.
-  if (sections.length === 0 && (/Everything up-to-date/.test(output) || !isQuietPush(command))) return []
+  // a quiet push or an empty result hid them.
+  const hidden = isQuietPush(command) || (output.trim() === '' && runsGitPush(command))
+  if (sections.length === 0 && (/Everything up-to-date/.test(output) || !hidden)) return []
   const parts: PushSection[] = sections.length > 0 ? sections : [{ refs: [] }]
   const targets = new Map<string, { repo: string; sha: string }>()
   for (const section of parts) {

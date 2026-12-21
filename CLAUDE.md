@@ -174,7 +174,9 @@ failure), so a watch restarted on a commit this session already reported (a re-p
 another branch) stays silent unless the verdict changed; the record is written only after the
 report was delivered, capped at `REPORTED_KEEP` commits. `gitDir` walks the command's simple
 commands outside quotes (`shellCommands`), applying each `cd` before the git subcommand, scoped
-to its subshell, then `-C`: a quiet push falls back to HEAD of that directory, and the old
+to its subshell, then `-C`: a quiet push, or one whose result came back empty (Claude Code
+moves a long or sleeping command to the background and hands its hooks no output), falls back
+to HEAD of that directory, and the old
 one-line `cd` regex, blind past a multi-line commit message, once made it watch the session's
 own repo. With the desktop app's Auto-fix on, a
 failure on a commit that heads an open PR goes the append way first, since Auto-fix starts that
