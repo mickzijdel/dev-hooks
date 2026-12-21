@@ -1738,3 +1738,32 @@ No rails-toolkit PR this run. Nothing in the window was Rails-specific: nateberk
 | Feed https://upliftai.substack.com/feed | fetch failed: proxy | Problem | Blocked by network policy. |
 | Feed https://claude.dev/rss.xml | fetch failed: proxy | Problem | Blocked by network policy. |
 | Page https://ai-automations-db.vercel.app/database | fetch failed: proxy | Problem | Blocked by network policy. |
+
+## 2026-12-21
+
+Sources scanned (7-day window; commits and releases the 2026-12-17 run logged are not repeated):
+- `nateberkopec/dotfiles`: 1 new commit, `2610d1a` (2026-12-21).
+- `benthamite/dotfiles`: no commits after `07240a0` (2026-12-12).
+- Feeds: Claude Code changelog 2.1.352 and 2.1.353 are new. ai-productivity-digest, the upliftai Substack and claude.dev RSS could not be reached.
+- Pages: ai-automations-db.vercel.app/database could not be reached.
+
+PRs opened this run:
+- https://github.com/mickzijdel/dev-hooks/pull/70: the CI watch now watches HEAD when a push's result comes back empty. Claude Code moves long or sleeping commands to the background, and their hooks then get no output. Source: Claude Code changelog 2.1.352 (and 2.1.349, deferred on 2026-12-17). Not verified live.
+
+No rails-toolkit PR this run. Nothing in the window was Rails-specific.
+
+| Suggestion | Source | Decision | Reasoning |
+|---|---|---|---|
+| Install a CLI through mise's `aqua:` backend rather than `npm:`, so the lock checksum-verifies it | nateberkopec commit `2610d1a` | Duplicate | The dev-env standard already prefers aqua-backed tools (standard.md, `dropped-from-nate.md`). |
+| `admin_user?` migration helper; Codex CLI 0.179.0 | nateberkopec commit `2610d1a` | Out of scope | Personal machine setup. |
+| Deny/ask permission rules on one parameter of an MCP tool, e.g. `mcp__github__create_pull_request(repo:acme*)` | Claude Code changelog 2.1.352 | Rejected | private-email-guard decides per call from the addresses and the destination. A static rule can't do that, and it already asks for MCP calls. |
+| Mods: `$.mcp.call(..., { asApp: true })` reaches app-only MCP tools | Claude Code changelog 2.1.353 | Deferred | Neither mod calls MCP tools yet. |
+| `claude -p --output-format json` gains `earlier_results` | Claude Code changelog 2.1.353 | Rejected | The trigger probe reads stream-json, and its turn cap starts no background work. |
+| mcp_tool hooks now block their action when the server connection is lost unless `"onFailure": "continue"` | Claude Code changelog 2.1.353 | Rejected | Checked: no plugin here configures an mcp_tool hook. |
+| Startup warning when `CLAUDE_CONFIG_DIR` starts with `~` | Claude Code changelog 2.1.352 | Duplicate | Same root as the 2026-12-17 deferred `CLAUDE_CONFIG_DIR` item. |
+| `with-network-secrets` for cloud setup scripts; native installs stay on their version when a channel moves back | Claude Code changelog 2.1.353 | Out of scope | Harness and environment behaviour. coding-onboarding's `install.sh` installs latest and isn't affected. |
+| `/code-review --stack`, `pluginRedirects`, `sandbox.network.allowLocalPorts`, `OTEL_LOG_TOOL_NAMES`, MCP skills GA, auto mode showing deny rules, folder-trust dialog, `disableAllHooks` precedence, UI and accessibility items, self-hosted runner, VS Code, Claude Tag and web items | Claude Code changelog 2.1.352–2.1.353 | Out of scope | Harness behaviour. None of it needs a change in these plugins. |
+| Feed https://epoch-research.github.io/ai-productivity-digest/feed.xml | fetch failed: proxy 403 | Problem | Blocked by network policy. |
+| Feed https://upliftai.substack.com/feed | fetch failed: proxy 403 | Problem | Blocked by network policy. |
+| Feed https://claude.dev/rss.xml | fetch failed: proxy 403 | Problem | Blocked by network policy. |
+| Page https://ai-automations-db.vercel.app/database | fetch failed: proxy 403 | Problem | Blocked by network policy. |
