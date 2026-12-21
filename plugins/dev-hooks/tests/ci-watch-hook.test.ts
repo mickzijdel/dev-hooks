@@ -368,6 +368,27 @@ test('a quiet push, which prints no ref lines, is still watched at HEAD', async 
   expect(ran.context?.[0]).toContain('mickzijdel/dev-hooks@762caa3')
 })
 
+test('a push whose output came back empty (moved to the background) is still watched at HEAD', async ($, on) => {
+  mock.clock(on)
+  world(on)
+  push(on, '')
+
+  const ran = await $.tool.call({ tool: 'Bash', command: 'git push origin main' })
+
+  expect(ran.context?.[0]).toContain('mickzijdel/dev-hooks@762caa3')
+})
+
+test('a quiet command that only mentions git push starts no watch', async ($, on) => {
+  mock.clock(on)
+  const w = world(on)
+  push(on, '')
+
+  const ran = await $.tool.call({ tool: 'Bash', command: "git commit -q -m 'then git push'" })
+
+  expect(ran.context).toBeUndefined()
+  expect(w.statuses).toEqual([])
+})
+
 test('the same verdict on the same commit is reported once per session; a changed one reports again', async ($, on) => {
   const clock = mock.clock(on)
   const w = world(on)

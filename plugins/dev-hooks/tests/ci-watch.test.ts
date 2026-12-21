@@ -13,6 +13,7 @@ import {
   isDryRun,
   isGitPush,
   isQuietPush,
+  runsGitPush,
   parseHeadPrs,
   parsePushOutput,
   pushDir,
@@ -61,6 +62,11 @@ test('pushDir follows git -C and a leading cd, else the cwd', async () => {
   expect(pushDir('git -C sub push origin main', '/s/')).toBe('/s/sub')
   expect(pushDir('cd "/my repo" && git push', '/s')).toBe('/my repo')
   expect(pushDir('cd ../other; git push', '/s')).toBe('/s/../other')
+})
+
+test('runsGitPush needs a push outside quotes', async () => {
+  expect(['git push', 'cd r && git -C x push origin main', '(git push -q)'].map(runsGitPush)).toEqual([true, true, true])
+  expect(["git commit -q -m 'then git push'", 'echo "git push"', 'git pushall'].map(runsGitPush)).toEqual([false, false, false])
 })
 
 test('isQuietPush reads -q and --quiet on the push itself', async () => {
