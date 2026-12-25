@@ -275,6 +275,31 @@ reminder_cwd_session() {
   SESSION=${_cs[1]:-nosession}
 }
 
+# Does this path name a file whose *contents* are secret values? Judged on the
+# basename as literal text, so an absolute, relative, or quoted path reads alike.
+reminder_is_secret_path() {
+  local base=${1##*/}
+  # Templates and public key halves carry placeholders, not values.
+  case "$base" in
+    *.example | *.sample | *.template | *.dist | *.pub) return 1 ;;
+  esac
+  case "$base" in
+    .env | .env.* | *.key | *.pem | *.p12 | *.pfx | *.jks | *.keystore | \
+      id_rsa | id_dsa | id_ecdsa | id_ed25519 | \
+      .netrc | .pgpass | .npmrc | .pypirc | .git-credentials | \
+      credentials | credentials.json | credentials.yml.enc | \
+      client_secret*.json | service*account*.json | \
+      secrets.json | secrets.yml | secrets.yaml) return 0 ;;
+  esac
+  # gh keeps its OAuth token in hosts.yml when no keyring is available, and docker its
+  # registry logins in config.json when no credential store is set; the names alone are
+  # too common to match without their directory.
+  case "$1" in
+    *gh/hosts.yml | *gh/hosts.yaml | *.docker/config.json) return 0 ;;
+  esac
+  return 1
+}
+
 # Emit a PreToolUse permission decision ("deny" | "ask") with a reason, then exit 0.
 # Safe commands never call this — the hook stays silent and the normal permission flow
 # proceeds. We never emit "allow": that would bypass the user's own allowlist.

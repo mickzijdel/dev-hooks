@@ -206,31 +206,6 @@ seg_cd() {
   SEG_CWD="$HOME" # bare `cd` goes home
 }
 
-# Does this path name a file whose *contents* are secret values? Judged on the
-# basename as literal text, so an absolute, relative, or quoted path reads alike.
-path_is_secret() {
-  local base=${1##*/}
-  # Templates and public key halves carry placeholders, not values.
-  case "$base" in
-    *.example | *.sample | *.template | *.dist | *.pub) return 1 ;;
-  esac
-  case "$base" in
-    .env | .env.* | *.key | *.pem | *.p12 | *.pfx | *.jks | *.keystore | \
-      id_rsa | id_dsa | id_ecdsa | id_ed25519 | \
-      .netrc | .pgpass | .npmrc | .pypirc | .git-credentials | \
-      credentials | credentials.json | credentials.yml.enc | \
-      client_secret*.json | service*account*.json | \
-      secrets.json | secrets.yml | secrets.yaml) return 0 ;;
-  esac
-  # gh keeps its OAuth token in hosts.yml when no keyring is available, and docker its
-  # registry logins in config.json when no credential store is set; the names alone are
-  # too common to match without their directory.
-  case "$1" in
-    *gh/hosts.yml | *gh/hosts.yaml | *.docker/config.json) return 0 ;;
-  esac
-  return 1
-}
-
 # Is this operand a secret-shaped variable name? Matched on the name's own text, so
 # $PATH and $HOME never qualify. `$` is required for echo/printf ($1 = "ref"), because
 # a bare secret-shaped *word* is almost always a label reporting presence
@@ -656,7 +631,7 @@ case "${DEV_HOOKS_GUARD_SECRETS:-deny}" in
           done
           for a in "${files[@]}"; do
             unquote "$a"
-            if path_is_secret "$UQ" && file_exists "$UQ"; then
+            if reminder_is_secret_path "$UQ" && file_exists "$UQ"; then
               SECRET_ASK="\`$NAME $UQ\` prints the contents of a file that holds secret values."
               case "$UQ" in *.git-credentials | *gh/hosts.y*ml | *.docker/config.json) SECRET_KIND=cred ;; esac
               break
