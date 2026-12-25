@@ -4469,6 +4469,84 @@ def test_comment_brief_guard_opt_out():
     assert r.stdout.strip() == ""
 
 
+# ── secret-upload-guard.sh (PreToolUse MCP tools) ─────────────────────────────────────
+def _upload(tmp_path, tool_input, **env):
+    payload = {
+        "tool_name": "mcp__drive__upload_file",
+        "tool_input": tool_input,
+        "cwd": str(tmp_path),
+        "session_id": "s1",
+    }
+    env.setdefault("HOME", str(tmp_path))
+    r = run_hook(
+        "secret-upload-guard.sh", stdin=json.dumps(payload), env=base_env(**env)
+    )
+    assert r.returncode == 0, r.stderr
+    if not r.stdout.strip():
+        return None
+    out = json.loads(r.stdout)["hookSpecificOutput"]
+    assert out["permissionDecision"] == "ask"
+    return out["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize(
+    "arg",
+    [
+        "{dir}/.env",
+        ".env",
+        "./.env",
+        "~/.env",
+        "file://{dir}/.env",
+        "file://{dir}/my%20app/.env",
+        "{dir}/my app/.env",
+    ],
+)
+def test_secret_upload_guard_asks_for_a_secret_file(tmp_path, arg):
+    (tmp_path / "my app").mkdir()
+    for d in (tmp_path, tmp_path / "my app"):
+        (d / ".env").write_text("API_KEY=sk-hidden\n")
+    reason = _upload(tmp_path, {"file": arg.format(dir=tmp_path)})
+    assert reason.startswith(GUARD_PREFIX)
+    assert ".env" in reason and "mcp__drive__upload_file" in reason
+    assert "sk-hidden" not in reason
+
+
+def test_secret_upload_guard_finds_every_nested_path(tmp_path):
+    for name in ("server.pem", ".npmrc", "report.pdf"):
+        (tmp_path / name).write_text("x")
+    files = [{"as": n, "path": str(tmp_path / n)} for n in ("report.pdf", "server.pem")]
+    reason = _upload(tmp_path, {"files": files, "extra": {"deep": [".npmrc"]}})
+    assert "server.pem" in reason and ".npmrc" in reason
+    assert "report.pdf" not in reason
+
+
+def test_secret_upload_guard_silent_on_ordinary_calls(tmp_path):
+    (tmp_path / ".env.example").write_text("API_KEY=\n")
+    (tmp_path / "report.pdf").write_text("x")
+    (tmp_path / "talk.key").write_bytes(b"PK\x03\x04 a Keynote deck")
+    (tmp_path / "real.env").write_text("x")
+    for tool_input in (
+        {},
+        {"limit": 3, "all": True, "none": None},
+        {"file": ".env.example"},
+        {"file": "report.pdf"},
+        {"file": "talk.key"},
+        {"file": ".env"},  # no such file here
+        {"body": "How do I load .env in Rails?"},
+        {"body": "first line\n.env\nlast line"},
+    ):
+        assert _upload(tmp_path, tool_input) is None, tool_input
+
+
+def test_secret_upload_guard_opt_out(tmp_path):
+    (tmp_path / ".env").write_text("A=1\n")
+    assert _upload(tmp_path, {"file": ".env"})
+    assert (
+        _upload(tmp_path, {"file": ".env"}, DEV_HOOKS_SECRET_UPLOAD_GUARD="false")
+        is None
+    )
+
+
 # ── private-email-guard.sh (PreToolUse Bash, web, file and MCP tools) ────────────────
 ALLOWED = "bot@public-alias.org, Git@Public-Alias.org"
 
@@ -7138,22 +7216,34 @@ def test_end_report_footers_match():
     assert mod == _canon_footer()
 
 
-# ── closing-offer-reminder.sh (Stop) ─────────────────────────────────────────────────
-def _closing_offer(tmp_path, last, *, lines=None, active=False, **env):
+# Shared by _closing_offer and _premortem below: a Stop-hook call over a transcript with
+# an optional last-assistant-message override.
+def _transcript_stop_call(
+    script, tmp_path, last, *, session, lines=None, active=False, **env
+):
     transcript = tmp_path / "t.jsonl"
     lines = _turn(["Read"]) if lines is None else lines
     transcript.write_text("\n".join(json.dumps(x) for x in lines) + "\n")
-    payload = {"transcript_path": str(transcript), "session_id": "co"}
+    payload = {"transcript_path": str(transcript), "session_id": session}
     if last is not None:
         payload["last_assistant_message"] = last
     if active:
         payload["stop_hook_active"] = True
     overrides = {"CLAUDE_CODE_ENTRYPOINT": None, "DEV_HOOKS_ORCHESTRATED": None}
     overrides.update(env)
-    return run_hook(
+    return run_hook(script, stdin=json.dumps(payload), env=base_env(**overrides))
+
+
+# ── closing-offer-reminder.sh (Stop) ─────────────────────────────────────────────────
+def _closing_offer(tmp_path, last, *, lines=None, active=False, **env):
+    return _transcript_stop_call(
         "closing-offer-reminder.sh",
-        stdin=json.dumps(payload),
-        env=base_env(**overrides),
+        tmp_path,
+        last,
+        session="co",
+        lines=lines,
+        active=active,
+        **env,
     )
 
 
@@ -7300,18 +7390,14 @@ def test_closing_offer_silent_without_a_message(tmp_path):
 
 # ── premortem-reminder.sh (Stop) ─────────────────────────────────────────────────────
 def _premortem(tmp_path, last, *, lines=None, active=False, **env):
-    transcript = tmp_path / "t.jsonl"
-    lines = _turn(["Read"]) if lines is None else lines
-    transcript.write_text("\n".join(json.dumps(x) for x in lines) + "\n")
-    payload = {"transcript_path": str(transcript), "session_id": "pm"}
-    if last is not None:
-        payload["last_assistant_message"] = last
-    if active:
-        payload["stop_hook_active"] = True
-    overrides = {"CLAUDE_CODE_ENTRYPOINT": None, "DEV_HOOKS_ORCHESTRATED": None}
-    overrides.update(env)
-    return run_hook(
-        "premortem-reminder.sh", stdin=json.dumps(payload), env=base_env(**overrides)
+    return _transcript_stop_call(
+        "premortem-reminder.sh",
+        tmp_path,
+        last,
+        session="pm",
+        lines=lines,
+        active=active,
+        **env,
     )
 
 
@@ -8914,8 +9000,9 @@ def test_guard_fails_closed():
         for h in g["hooks"]
         if "dangerous-command-guard" in h["command"]
         or "private-email-guard" in h["command"]
+        or "secret-upload-guard" in h["command"]
     ]
-    assert len(guard) == 2 and all(h.get("onFailure") == "block" for h in guard)
+    assert len(guard) == 3 and all(h.get("onFailure") == "block" for h in guard)
     others = [
         h for ev, gs in hooks.items() for g in gs for h in g["hooks"] if h not in guard
     ]

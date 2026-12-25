@@ -116,8 +116,8 @@ enforces it) — one that doesn't would run twice. Don't stand hooks down by ski
 The module also routes **the guard's questions to the person**: its `classic.PreToolUse` hook
 takes a decision whose `ask` starts with `GUARD_PREFIX` (`dev-hooks guard — `, pinned on both
 sides by `test_guard_prefix_matches_the_mod`) from any tool (`private-email-guard.sh` asks about
-WebFetch, file writes and MCP calls; `guardSubject` names a non-Bash call as tool + target, and
-keys a late Allow by it; an email ask's addresses, listed after `EMAIL_ASK_MARK` and pinned by
+WebFetch, file writes and MCP calls, `secret-upload-guard.sh` about MCP calls;
+`guardSubject` names a non-Bash call as tool + target, and keys a late Allow by it; an email ask's addresses, listed after `EMAIL_ASK_MARK` and pinned by
 `test_email_ask_marker_matches_the_mod`, get an "Allow for this session" button whose answer is kept
 in `$.state` `emailsAllowedTo`, keyed by the destination the hook names after `DEST_MARK` (read by `askedDestination`) so an address approved for one service can't
 reach another unasked; no destination, no button) and asks via `$.ui.ask`, which reaches the person
@@ -487,7 +487,8 @@ session-status pane, which reads the same brief for one session, except a copy o
   the "`<command-name>` block" while the skill listing separately names the needle. An unbounded `.*?` is no better; it spans the docstring that documents the tag) live in `lib/hook_helpers.py` — import them by
   passing `"$SELF_DIR/lib"` as an argv:
   `sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[N]); from hook_helpers import git`.
-  Extend the lib rather than copying a jq expression or helper into a hook; a hook whose
+  `reminder_is_secret_path` is the one list of files whose contents are secrets, for any guard that asks
+  about one. Extend the lib rather than copying a jq expression or helper into a hook; a hook whose
   copy drifts doesn't error, it silently sees empty content and never fires. The bash
   `reminder_is_test_path` and python `is_test_path` deliberately mirror each other — change
   both or neither.
