@@ -1767,3 +1767,32 @@ No rails-toolkit PR this run. Nothing in the window was Rails-specific.
 | Feed https://upliftai.substack.com/feed | fetch failed: proxy 403 | Problem | Blocked by network policy. |
 | Feed https://claude.dev/rss.xml | fetch failed: proxy 403 | Problem | Blocked by network policy. |
 | Page https://ai-automations-db.vercel.app/database | fetch failed: proxy 403 | Problem | Blocked by network policy. |
+
+## 2026-12-25
+
+Sources scanned (7-day window; commits and releases the 2026-12-21 run logged are not repeated):
+- `nateberkopec/dotfiles`: no commits after `2610d1a` (2026-12-21), which the 2026-12-21 run already logged.
+- `benthamite/dotfiles`: no commits after `07240a0` (2026-12-12).
+- Feeds: Claude Code changelog 2.1.354 to 2.1.358 are new (2.1.355 to 2.1.357 say only "bug fixes and reliability improvements"). ai-productivity-digest, the upliftai Substack and claude.dev RSS could not be reached.
+- Pages: ai-automations-db.vercel.app/database could not be reached.
+
+PRs opened this run:
+- https://github.com/mickzijdel/dev-hooks/pull/72: a guard that asks before an MCP call is given a secrets file. Claude Code asks only before the first file to each connector, and never for Google Drive, Gmail or Microsoft 365. Source: Claude Code changelog 2.1.354 and the connector docs. Checked live against a dummy MCP server, not a real connector.
+
+No rails-toolkit PR this run. Nothing in the window was Rails-specific.
+
+| Suggestion | Source | Decision | Reasoning |
+|---|---|---|---|
+| memory-reminder warns when MEMORY.md is over its 200-line or 25KB load limit | Claude Code changelog 2.1.354 | Rejected | Claude Code already does it: per the memory docs, a write that takes the index near or over the limit tells Claude to shorten it, and 2.1.354 adds a start-up warning. |
+| `sandbox.filesystem.ask`: paths sandboxed commands can't open until approved | Claude Code changelog 2.1.354 | Deferred | Could become a personal-security audit row for private folders. It covers sandboxed commands only, not Claude's file tools, and that audit has no sandbox section yet. |
+| private-email-guard can't see an address inside a file sent to a connector | Claude Code changelog 2.1.354 | Deferred | Reading every uploaded file would ask about most documents. PR #72 covers secrets files only. |
+| `connector-downloads` folder under `~/.claude/projects` for files saved from connectors | Claude Code changelog 2.1.354 | Rejected | `MEMORY_DIR_RE` matches memory folders only, so a saved file doesn't count as a memory. |
+| Opus 5.6 and Sonnet 5.6 become the defaults, and effort starts at medium | Claude Code changelog 2.1.354 | Rejected | Checked: neither repo names a model version. design-process's critic uses the `opus` alias and moves to 5.6 by itself. automation-review already runs its Retire pass on a major model release. |
+| SubagentStop change from 2.1.353 reverted; mcp_tool hooks retry instead of blocking; thinking set through `CLAUDE_CODE_EXTRA_BODY` errors on Sonnet 5.6 | Claude Code changelog 2.1.354 | Rejected | Checked: no plugin here uses any of them. |
+| Notice when a resumed conversation is still open elsewhere | Claude Code changelog 2.1.354 | Out of scope | Built-in behaviour. It covers one conversation open twice, not several sessions sharing a checkout (open PR #60). |
+| Auto mode checks an `rm` in Git Bash whose target isn't written out | Claude Code changelog 2.1.358 | Out of scope | Windows auto-mode behaviour. |
+| Bedrock, Vertex, Foundry and gateway model changes, effort shortcuts, fullscreen and image items, self-hosted runner, VS Code, Code Review spend limits, managed settings | Claude Code changelog 2.1.354 | Out of scope | Harness behaviour. None of it needs a change in these plugins. |
+| Feed https://epoch-research.github.io/ai-productivity-digest/feed.xml | fetch failed: proxy 403 | Problem | Blocked by network policy. |
+| Feed https://upliftai.substack.com/feed | fetch failed: proxy 403 | Problem | Blocked by network policy. |
+| Feed https://claude.dev/rss.xml | fetch failed: proxy 403 | Problem | Blocked by network policy. |
+| Page https://ai-automations-db.vercel.app/database | fetch failed: proxy 403 | Problem | Blocked by network policy. |
