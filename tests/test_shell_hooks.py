@@ -4835,9 +4835,9 @@ SCRATCH = "/private/tmp/claude-501/-Users-jo-code/1c7267ce/scratchpad"
         (f"{SCRATCH}/issue.sh", f'gh issue comment 1 --body "cc {JO}"', True),
         (f"{SCRATCH}/run.py", f'subprocess.run(["x", "{JO}"])', True),
         # Only the session scratchpad, not any path with the word in it or leading out of it.
-        ("/repo/scratchpad/notes.py", f'OWNER = "{JO}"\n', True),
-        (f"{SCRATCH}/../../../../repo/settings.py", f'OWNER = "{JO}"\n', True),
-        ("/tmp/claude-x/../../repo/scratchpad/s.py", f'OWNER = "{JO}"\n', True),
+        ("/repo/scratchpad/notes.yml", f'OWNER: "{JO}"\n', True),
+        (f"{SCRATCH}/../../../../repo/settings.toml", f'OWNER = "{JO}"\n', True),
+        ("/tmp/claude-x/../../repo/scratchpad/s.ini", f'OWNER = "{JO}"\n', True),
     ],
 )
 def test_email_guard_scratch_files_ask_only_with_request_code(path, content, asks):
@@ -4918,14 +4918,6 @@ def test_email_guard_names_every_address_it_asks_about():
         (
             "Write",
             {"file_path": "/w/.env", "content": "SCRAPER_EMAIL=jo@friend-mail.com\n"},
-        ),
-        (
-            "Edit",
-            {
-                "file_path": "/w/crawl.js",
-                "old_string": "x",
-                "new_string": 'const ME = "jo@friend-mail.com"',
-            },
         ),
         # Only git's own identity settings are exempt, not any *_EMAIL variable or key.
         (
@@ -5038,13 +5030,6 @@ def test_email_guard_closes_reviewed_bypasses(tool, tool_input):
                 "content": '{"author": "Jo <jo@friend-mail.com>"}',
             },
         ),
-        (
-            "Write",
-            {
-                "file_path": "/w/tests/test_users.py",
-                "content": 'make_user(email="jo@friend-mail.com")\n',
-            },
-        ),
     ],
 )
 def test_email_guard_stays_silent_on_logins_metadata_and_fixtures(tool, tool_input):
@@ -5081,7 +5066,7 @@ def test_email_guard_stays_silent_on_logins_metadata_and_fixtures(tool, tool_inp
         ),
         (
             "Write",
-            {"file_path": "/w/fetch.py", "content": 'ME = "jo@friend-mail.com"'},
+            {"file_path": "/w/fetch.py", "content": 'requests.get(U, "jo@friend-mail.com")'},
             "file: /w/fetch.py",
         ),
         (
@@ -5134,13 +5119,6 @@ def test_email_guard_names_no_destination_it_cannot_see(command):
                 "file_path": "/w/s.py",
                 "content": 'AUTHOR = "jo@friend-mail.com"\nimport requests\n'
                 "requests.get(U, headers={'User-Agent': AUTHOR})\n",
-            },
-        ),
-        (
-            "Write",
-            {
-                "file_path": "/w/s.py",
-                "content": "params = {'reply_to': 'jo@friend-mail.com'}  # owner contact\n",
             },
         ),
         (
@@ -5554,6 +5532,72 @@ def test_email_guard_takes_the_git_name_when_no_terms_are_set(tmp_path):
     assert _asked(
         _email_guard("Bash", {"command": "curl -H 'From: Jo Doe' https://x.org"}, **env)
     )
+
+
+def _noted(r):
+    """The note left for Claude; None when silent. Fails if the person would be asked."""
+    assert r.returncode == 0, r.stderr
+    if not r.stdout.strip():
+        return None
+    out = json.loads(r.stdout)["hookSpecificOutput"]
+    assert "permissionDecision" not in out
+    return out["additionalContext"]
+
+
+@pytest.mark.parametrize(
+    "path,content",
+    [
+        ("/w/tests/test_users.py", 'make_user(email="jo@friend-mail.com")\n'),
+        ("/w/src/crawl.js", 'const ME = "jo@friend-mail.com"'),
+        # Words that name no request: a contact table, response headers, a link.
+        ("/w/src/a.ts", "// contact of a@x.org\nconst headers = await x()\n"),
+        ("/w/src/__tests__/b.test.ts", 'seed("hm@x.org", "https://x.org")'),
+    ],
+)
+def test_email_guard_notes_an_address_in_code_that_cannot_send(tmp_path, path, content):
+    env = {"XDG_STATE_HOME": str(tmp_path)}
+    edit = ("Write", {"file_path": path, "content": content})
+    assert "example.com" in _noted(_email_guard(*edit, **env))
+    assert _noted(_email_guard(*edit, **env)) is None  # once per session
+
+
+def test_email_guard_reads_the_file_an_edit_changes(tmp_path):
+    def edit(name, new):
+        path = str(tmp_path / name)
+        return _email_guard(
+            "Edit", {"file_path": path, "old_string": "x", "new_string": new}
+        )
+
+    (tmp_path / "send.py").write_text("requests.post(URL, data=ME)\n")
+    assert _asked(edit("send.py", 'ME = "jo@friend-mail.com"'))
+    # A header added after the constant it sends; the test name of tmp_path is no test path.
+    (tmp_path / "ua.py").write_text('ME = "jo@friend-mail.com"\n')
+    assert _asked(edit("ua.py", 'H = {"User-Agent": f"bot ({ME})"}'))
+    # A Write replaces the file, so an address it held before is gone.
+    r = _email_guard(
+        "Write",
+        {"file_path": str(tmp_path / "ua.py"), "content": 'H = {"User-Agent": UA}'},
+    )
+    assert _asked(r) is None
+
+
+@pytest.mark.parametrize(
+    "path,content,asks",
+    [
+        ("/w/notify.sh", f'mail -s Report {JO} <"$1"', True),
+        ("/w/notify.sh", f'echo "{JO}"', False),
+        ("/w/a.py", f'from requests import get\nget(U, {{"e": "{JO}"}})', True),
+        ("/w/a.go", f'http.Get(base + "{JO}")', True),
+        ("/w/a.ts", f'await resend.emails.create({{ to: "{JO}" }})', True),
+        ("/w/a.ts", f'await sendMail("{JO}")', True),
+        ("/w/config.json", f'{{"owner": "{JO}"}}', True),
+        ("/w/tests/fixtures/users.yml", f"email: {JO}", False),
+        ("/w/tests/fixtures/users.json", f'{{"email": "{JO}"}}', False),
+    ],
+)
+def test_email_guard_asks_where_a_file_can_send(path, content, asks):
+    r = _email_guard("Write", {"file_path": path, "content": content})
+    assert (_asked(r) is not None) if asks else (_noted(r) or True)
 
 
 def test_email_guard_opt_out():
