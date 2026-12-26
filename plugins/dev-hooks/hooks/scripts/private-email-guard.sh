@@ -46,14 +46,24 @@
 #               shortcut: a browser call that names no page asks, since the hook can't see
 #               which page is open; a batch that opens a trusted page and then clicks or keys
 #               its way to another site is not seen. Upgrade when hooks are told the tab's URL.
-#   Write, Edit, MultiEdit, NotebookEdit — in code and config, any address (a constant on
-#               its own line still ends up in the requests the code makes), except in a test
-#               file with no request code, or a session scratchpad file that can't send (no
-#               request code, network tool or subprocess); in prose (Markdown, HTML, ERB,
-#               text) and package
-#               manifests (package.json, pyproject.toml, *.gemspec, AUTHORS...) a line that puts
-#               an address in a request: a User-Agent, From header, contact string, mailto=/email=
-#               parameter, curl call, HTTP library.
+#   Write, Edit, MultiEdit, NotebookEdit — writing a file sends nothing by itself, so an address
+#               asks only where the file can send it: the edit, or the file it changes, holds
+#               request code (an HTTP or mail library, curl/wget, a User-Agent, an email=/mailto=
+#               parameter) or the address signs a contact string. In a shell script or a session
+#               scratchpad file, which are run, a network tool or subprocess counts too. In a test file only
+#               the edit itself is read. In prose (Markdown, HTML, ERB, text) and package manifests
+#               (package.json, pyproject.toml, *.gemspec, AUTHORS...) only a line that does this.
+#               In a settings file (.env, YAML, TOML, JSON...) every address asks: that is where a
+#               script reads its contact address from.
+#               An edit that adds a User-Agent or From header also asks about addresses already in
+#               the file (not in a test file or prose), since a constant set earlier may be what it sends.
+#               Any other address in code gets Claude one note per session or subagent to use a
+#               placeholder or allowed test address when it is made up, and is never put to the
+#               person: 71 of 120 questions in two weeks were such edits, none with code that
+#               sends, and one was refused.
+#               shortcut: a constant that request code uses from another file, or that gets its
+#               request code (without a header) in a later edit, is not seen. Upgrade if one gets
+#               out.
 #
 # An address set as a User-Agent or HTTP From header value (curl -A, wget -U, -H 'User-Agent: …',
 # -H 'From: …', a user_agent/UA variable or constant, a "User-Agent"/"From" key in a headers map)
@@ -166,13 +176,19 @@ LOCAL = re.compile(
 HOST = re.compile(
     r"(?<![\w@./-])(?:(?:[a-z0-9-]+\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?=[/?#\s\"';&|)]|$)", re.I
 )
-REQUEST = re.compile(
-    r"""user.?agent|(?<!\w)ua\s*[:=]|\bfrom:|["']from["']|contact|mailto|[?&]email=|headers|curl|wget"""
-    r"""|https?://|""" + LIBRARIES,
+# Code that sends, or signs a request with a contact address.
+SENDS = re.compile(
+    r"""user.?agent|(?<!\w)ua\s*[:=]|(?<![\w.-])(?:curl|wget)(?![\w.-])|[?&](?:email|mailto)="""
+    r"""|contact["']?\s*[:=]\s*[("'\s]*[^\n"'@]{0,40}@|"""
+    r"""(?:from|import)\s+requests\b|\bhttp\.(?:Get|Post|NewRequest)\b|send_?e?mail|nodemailer|\bresend\b|boto3|"""
+    + LIBRARIES,
     re.I,
 )
+SHELL = re.compile(r"\.(?:sh|bash|zsh|fish|command)$", re.I)
 RUNS = re.compile(UNSEEN.pattern + r"|socket|subprocess|os\.system|page\.(?:fill|type|goto)", re.I)
 PROSE = re.compile(r"\.(?:md|markdown|txt|rst|html?|erb|haml|slim|liquid|eml|csv)$", re.I)
+# Settings a script reads its contact address from.
+SETTINGS = re.compile(r"(?:^|/)\.env[^/]*$|\.(?:env|ya?ml|toml|ini|cfg|conf|properties|plist|json)$", re.I)
 # Package metadata names its authors; it makes no requests.
 MANIFEST = re.compile(
     r"(?:^|/)(?:package\.json|pyproject\.toml|setup\.(?:py|cfg)|[^/]*\.gemspec|Cargo\.toml|composer\.json"
@@ -293,18 +309,36 @@ def bash(text):
     return found, "This command sends {} over the network, where the receiving site keeps a copy in its logs.", destination
 
 
-def written(path, text):
-    if PROSE.search(path) or MANIFEST.search(path):
-        lines = [line for line in text.splitlines() if REQUEST.search(line)]
-    elif is_test_path(path) and not REQUEST.search(text):
-        lines = []
-    elif SCRATCH.search(path) and "/../" not in path and not (REQUEST.search(text) or RUNS.search(text)):
-        lines = []  # scratch data; a scratch script that can send is run, so it asks
+def on_disk(path):
+    """The file an edit changes, as it is now; empty when there is none to read."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return readable(fh.read(2_000_000))
+    except (OSError, ValueError):
+        return ""
+
+
+def written(path, text, adds_header, replaces):
+    """What to ask about a file edit, and whether to leave Claude a note instead."""
+    prose = PROSE.search(path) or MANIFEST.search(path)
+    if prose:
+        text = "\n".join(line for line in text.splitlines() if SENDS.search(line))
     else:
-        lines = text.splitlines()
-    found = addresses("\n".join(lines))
+        test = is_test_path(path)
+        scratch = SCRATCH.search(path) and "/../" not in path
+        runs = scratch or SHELL.search(path)
+        # A Write replaces the file, so what it held before no longer counts.
+        before = "" if test or replaces or not (adds_header or addresses(text)) else on_disk(path)
+        whole = text + "\n" + before
+        if adds_header:
+            text = whole
+        elif SETTINGS.search(path) and not test and not scratch:
+            pass  # every address asks
+        elif not SENDS.search(whole) and not (runs and RUNS.search(whole)):
+            return None, bool(addresses(text)) and not scratch
+    found = addresses(text)
     what = "This edit writes {} into a file, from where the code or page can send it out."
-    return (found, what, "file: " + path if path else None) if found else None
+    return ((found, what, "file: " + path if path else None) if found else None), False
 
 
 def matches(value, globs):
@@ -358,6 +392,7 @@ def on_trusted_pages(tool, args):
 
 
 headers = []
+note = False
 if tool == "Bash":
     command = SIGN_IN.sub(lambda m: m.group(0)[: m.start("addr") - m.start()], args.get("command") or "")
     text = readable(GIT_IDENTITY.sub(" ", command)).replace("file://", " ")
@@ -370,7 +405,7 @@ elif tool in ("Write", "Edit", "MultiEdit", "NotebookEdit"):
     text = readable("\n".join(p for p in parts if isinstance(p, str)))
     headers = header_values(text)
     allowed = [] if headers else allowed
-    result = written(args.get("file_path") or args.get("notebook_path") or "", text)
+    result, note = written(args.get("file_path") or args.get("notebook_path") or "", text, bool(headers), tool == "Write")
 elif tool == "WebFetch":
     url = args.get("url") or ""
     found = addresses(readable(url))
@@ -413,11 +448,17 @@ elif personal or result:
         )
     destination = None if personal or not result else result[2]
     print("ask\n" + " ".join(parts) + (f" {DEST_MARK}{destination}" if destination else ""))
+elif note:
+    print("note\n" + (payload.get("agent_id") or ""))
 PYEOF
 ) || REASON=failed
 case "$REASON" in
   # ask, not deny: every Write of code with a decorator or @ivar reaches this step
   failed) reminder_emit_decision ask "dev-hooks guard — please confirm: the email check could not run (its python3 step failed), so it cannot tell whether this call sends an email address or personal details. Allow only if you know it sends none, then fix the guard: \`bash $0 < payload.json\` shows the error." ;;
   deny$'\n'*) reminder_emit_decision deny "${REASON#*$'\n'}" ;;
+  note*)
+    reminder_fire_once private-email-guard-note "${REASON#note$'\n'}" || exit 0
+    reminder_emit "This file now holds an email address outside the allowed list. If it is made up or test data, use a placeholder (name@example.com, .org or .net)${DEV_HOOKS_ALLOWED_EMAILS:+ or an allowed test address ($DEV_HOOKS_ALLOWED_EMAILS)} instead, never a real person's address. Leave it if the code needs that real address." PreToolUse
+    ;;
   ask$'\n'*) reminder_emit_decision ask "dev-hooks guard — please confirm: ${REASON#*$'\n'}" ;;
 esac
