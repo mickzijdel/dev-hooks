@@ -5066,7 +5066,10 @@ def test_email_guard_stays_silent_on_logins_metadata_and_fixtures(tool, tool_inp
         ),
         (
             "Write",
-            {"file_path": "/w/fetch.py", "content": 'requests.get(U, "jo@friend-mail.com")'},
+            {
+                "file_path": "/w/fetch.py",
+                "content": 'requests.get(U, "jo@friend-mail.com")',
+            },
             "file: /w/fetch.py",
         ),
         (
@@ -7183,21 +7186,24 @@ def test_end_report_footers_match():
 
 
 # ── closing-offer-reminder.sh (Stop) ─────────────────────────────────────────────────
-def _closing_offer(tmp_path, last, *, lines=None, active=False, **env):
+def _stop_message_hook(script, session, tmp_path, last, lines, active, env):
+    """Run a Stop hook that judges the last message, in a session a person started."""
     transcript = tmp_path / "t.jsonl"
     lines = _turn(["Read"]) if lines is None else lines
     transcript.write_text("\n".join(json.dumps(x) for x in lines) + "\n")
-    payload = {"transcript_path": str(transcript), "session_id": "co"}
+    payload = {"transcript_path": str(transcript), "session_id": session}
     if last is not None:
         payload["last_assistant_message"] = last
     if active:
         payload["stop_hook_active"] = True
     overrides = {"CLAUDE_CODE_ENTRYPOINT": None, "DEV_HOOKS_ORCHESTRATED": None}
     overrides.update(env)
-    return run_hook(
-        "closing-offer-reminder.sh",
-        stdin=json.dumps(payload),
-        env=base_env(**overrides),
+    return run_hook(script, stdin=json.dumps(payload), env=base_env(**overrides))
+
+
+def _closing_offer(tmp_path, last, *, lines=None, active=False, **env):
+    return _stop_message_hook(
+        "closing-offer-reminder.sh", "co", tmp_path, last, lines, active, env
     )
 
 
@@ -7344,18 +7350,8 @@ def test_closing_offer_silent_without_a_message(tmp_path):
 
 # ── premortem-reminder.sh (Stop) ─────────────────────────────────────────────────────
 def _premortem(tmp_path, last, *, lines=None, active=False, **env):
-    transcript = tmp_path / "t.jsonl"
-    lines = _turn(["Read"]) if lines is None else lines
-    transcript.write_text("\n".join(json.dumps(x) for x in lines) + "\n")
-    payload = {"transcript_path": str(transcript), "session_id": "pm"}
-    if last is not None:
-        payload["last_assistant_message"] = last
-    if active:
-        payload["stop_hook_active"] = True
-    overrides = {"CLAUDE_CODE_ENTRYPOINT": None, "DEV_HOOKS_ORCHESTRATED": None}
-    overrides.update(env)
-    return run_hook(
-        "premortem-reminder.sh", stdin=json.dumps(payload), env=base_env(**overrides)
+    return _stop_message_hook(
+        "premortem-reminder.sh", "pm", tmp_path, last, lines, active, env
     )
 
 
