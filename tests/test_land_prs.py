@@ -1,6 +1,7 @@
 """scripts/land_prs.py: batches PRs whose only shared conflict is the version bump."""
 
 import json
+import os
 import subprocess
 import sys
 
@@ -49,7 +50,7 @@ def repo(tmp_path):
         if rename:
             _git(clone, "mv", *rename)
         _write(clone, files)
-        _git(clone, "push", "-q", "origin", f"HEAD:refs/pull/{number}/head")
+        _git(clone, "push", "-q", "origin", f"+HEAD:refs/pull/{number}/head")
         head = _git(clone, "rev-parse", "HEAD").strip()
         _git(clone, "checkout", "-q", "main")
         return head
@@ -147,16 +148,59 @@ def test_an_unknown_pr_does_not_stop_the_rest(repo):
     assert "#1: in" in result.stdout
 
 
-def test_a_stacked_pr_waits_for_the_one_beneath_it(repo):
+def test_a_stacked_pr_is_left_out_even_when_the_one_beneath_moved_on(repo):
     clone, pr = repo
     below = pr(1, {MANIFEST: _manifest("1.0.1")})
     pr(2, {MANIFEST: _manifest("1.0.2")}, onto=below)
-    result = _land(clone, "2")
-    assert "#2: left out, contains #1" in result.stdout
-    assert json.loads(_landed(clone, MANIFEST))["version"] == "1.0.0"
-    assert _land(clone, "--branch", "both", "1", "2").returncode == 0
-    landed = json.loads(_git(clone, "show", f"both:{MANIFEST}"))
-    assert landed["version"] == "1.0.2"
+    result = _land(clone, "1", "2")
+    assert "#1: in" in result.stdout
+    assert "#2: left out, shares commits with #1" in result.stdout
+    pr(1, {"more.txt": "m"}, onto=below)
+    again = _land(clone, "--branch", "again", "2")
+    assert "#2: left out, shares commits with #1" in again.stdout
+
+
+def test_a_plugin_main_renamed_is_left_out(repo):
+    clone, pr = repo
+    pr(1, {MANIFEST: _manifest("1.0.1")})
+    _git(clone, "mv", "plugins/p", "plugins/q")
+    _write(clone, {MANIFEST.replace("/p/", "/q/"): _manifest("1.0.1")})
+    _git(clone, "push", "-q", "origin", "main")
+    assert f"#1: left out, changes {MANIFEST}" in _land(clone, "1").stdout
+
+
+def test_a_pr_that_merged_main_bumps_only_what_it_touched(repo):
+    clone, pr = repo
+    other = MANIFEST.replace("/p/", "/q/")
+    _write(clone, {other: _manifest("1.0.1")})
+    _git(clone, "push", "-q", "origin", "main")
+    pr(1, {MANIFEST: _manifest("1.0.1")}, onto="main")
+    pr(2, {MANIFEST: _manifest("1.0.1"), "b.txt": "b"})
+    assert _land(clone, "1", "2").returncode == 0
+    assert json.loads(_landed(clone, MANIFEST))["version"] == "1.0.2"
+    assert json.loads(_landed(clone, other))["version"] == "1.0.1"
+
+
+def test_the_marketplace_version_is_settled_too(repo):
+    clone, pr = repo
+    market = ".claude-plugin/marketplace.json"
+    _write(clone, {market: _manifest("2.0.0")})
+    _git(clone, "push", "-q", "origin", "main")
+    pr(1, {market: _manifest("2.1.0")}, onto="main")
+    pr(2, {market: _manifest("2.1.0"), "b.txt": "b"}, onto="main")
+    assert _land(clone, "1", "2").returncode == 0
+    assert json.loads(_landed(clone, market))["version"] == "2.2.0"
+
+
+def test_a_non_utf8_file_name_in_a_conflict_is_reported(repo):
+    clone, pr = repo
+    name = os.fsdecode(b"caf\xe9.txt")
+    pr(1, {name: "one"})
+    pr(2, {name: "two"})
+    pr(3, {"c.txt": "c"})
+    result = _land(clone, "1", "2", "3")
+    assert "#2: left out, conflicts in caf" in result.stdout
+    assert "#3: in" in result.stdout
 
 
 def test_a_plugin_rename_is_left_out(repo):

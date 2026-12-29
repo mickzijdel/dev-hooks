@@ -6,11 +6,11 @@
 # short-description: Merge several open PRs into one local branch, settling plugin version bumps.
 """Merge several open PRs into one local branch, settling the plugin version bumps.
 
-Every PR here bumps `version` in the plugin.json files it touches, so merging one PR puts
+Every PR here bumps `version` in the manifests it touches, so merging one PR puts
 all the others in conflict on that line. This merges the PRs you name, in order, onto
 origin/main, and re-applies each PR's own bump (major, minor or patch) on top of the
 version reached so far. A PR is left out and reported when it conflicts anywhere else,
-contains another PR's head that is not in the batch yet, or renames a plugin.
+is built on another PR's commits, or meets a renamed plugin.
 
 Commits skip the git hooks: the pre-commit checks can't run in the temporary worktree, and
 CI runs them on the PR you open.
@@ -31,13 +31,19 @@ import sys
 import tempfile
 from pathlib import Path
 
-MANIFESTS = "plugins/*/.claude-plugin/plugin.json"
+MANIFESTS = (".claude-plugin/marketplace.json", "plugins/*/.claude-plugin/plugin.json")
+MAIN = "origin/main"
 VERSION_RE = re.compile(r'("version"\s*:\s*")(\d+)\.(\d+)\.(\d+)(")')
 
 
 def git(*args, cwd, check=True):
     result = subprocess.run(
-        ["git", *args], cwd=cwd, capture_output=True, text=True, check=False
+        ["git", *args],
+        cwd=cwd,
+        capture_output=True,
+        encoding="utf-8",
+        errors="surrogateescape",
+        check=False,
     )
     if check and result.returncode:
         raise RuntimeError(f"git {' '.join(args)}: {result.stderr.strip()}")
@@ -47,7 +53,7 @@ def git(*args, cwd, check=True):
 def version(text):
     match = VERSION_RE.search(text)
     if not match:
-        raise RuntimeError("a plugin.json has no x.y.z version")
+        raise RuntimeError("a manifest has no x.y.z version")
     return tuple(int(part) for part in match.group(2, 3, 4))
 
 
@@ -64,6 +70,10 @@ def rebump(base, theirs, ours):
     return (*ours[:level], ours[level] + step, *theirs[level + 1 :])
 
 
+def write(path, text):
+    path.write_text(text, encoding="utf-8", errors="surrogateescape")
+
+
 def settle_manifest(tree, path, base_ref, pr_ref):
     """Write path merged with its version re-bumped, unless its other lines conflict."""
     base, ours, theirs = (
@@ -75,10 +85,10 @@ def settle_manifest(tree, path, base_ref, pr_ref):
         files = []
         for name, text in (("ours", ours), ("base", base), ("theirs", theirs)):
             files.append(Path(tmp, name))
-            files[-1].write_text(with_version(text, new), encoding="utf-8")
+            write(files[-1], with_version(text, new))
         merged = git("merge-file", "-p", *map(str, files), cwd=tree, check=False)
     if merged.returncode == 0:
-        Path(tree, path).write_text(merged.stdout, encoding="utf-8")
+        write(Path(tree, path), merged.stdout)
         git("add", "--", path, cwd=tree)
 
 
@@ -86,43 +96,53 @@ def names(tree, command, *args):
     return git(command, "-z", *args, cwd=tree).stdout.split("\0")[:-1]
 
 
-def contained_prs(tree, pr):
-    """Numbers of the other PRs whose head would come in with pr."""
-    incoming = set(git("rev-list", f"HEAD..{pr}", cwd=tree).stdout.split()) - {pr}
-    heads = git("ls-remote", "origin", "refs/pull/*/head", cwd=tree).stdout
-    rows = (line.split("\t") for line in heads.splitlines())
-    return [ref.split("/")[2] for sha, ref in rows if sha in incoming]
+def fetch_prs():
+    """Fetch every PR; return {number: (head, its commits that are not on main)}."""
+    listing = git("ls-remote", "origin", "refs/pull/*/head", cwd=None).stdout
+    heads = [line.split("\t") for line in listing.splitlines()]
+    if heads:
+        git("fetch", "-q", "origin", *(ref for _, ref in heads), cwd=None)
+    prs = {}
+    for head, ref in heads:
+        own = git("rev-list", f"{MAIN}..{head}", cwd=None).stdout.split()
+        prs[int(ref.split("/")[2])] = (head, set(own))
+    return prs
 
 
-def land(tree, number):
+def land(tree, number, prs):
     """Merge one PR into the branch checked out in tree; raise if it has to stay out."""
-    git("fetch", "-q", "origin", f"refs/pull/{number}/head", cwd=tree)
-    pr = git("rev-parse", "FETCH_HEAD", cwd=tree).stdout.strip()
-    base = git("merge-base", "HEAD", pr, cwd=tree).stdout.strip()
-    if base == pr:
-        return  # already merged
-    if contained := contained_prs(tree, pr):
-        raise RuntimeError(f"contains #{', #'.join(contained)}; name that first")
-    manifests = ("diff", "--name-only", "--find-renames", base, pr)
-    if names(tree, *manifests, "--diff-filter=R", "--", MANIFESTS):
+    if number not in prs:
+        raise RuntimeError("no such PR")
+    pr, own = prs[number]
+    if not own:
+        raise RuntimeError("already on main")
+    # Sharing all of its commits means the other PR is built on this one, which is fine.
+    built_on = [f"#{n}" for n, (_, theirs) in prs.items() if set() < own & theirs < own]
+    if built_on:
+        raise RuntimeError(
+            f"shares commits with {', '.join(built_on)}; merge it by hand"
+        )
+
+    base = git("merge-base", MAIN, pr, cwd=tree).stdout.strip()
+    diff = ("diff", "--name-only", "--find-renames", base)
+    if names(tree, *diff, pr, "--diff-filter=R", "--", *MANIFESTS):
         raise RuntimeError("renames a plugin; merge it by hand")
+    changed = names(tree, *diff, pr, "--diff-filter=M", "--", *MANIFESTS)
+    gone = set(changed) - set(names(tree, "ls-tree", "-r", "--name-only", "HEAD"))
+    if gone:
+        raise RuntimeError(f"changes {', '.join(gone)}, which main moved or deleted")
+
     merge = git("merge", "--no-ff", "--no-commit", pr, cwd=tree, check=False)
-    # A manifest the PR adds, or that is gone from HEAD, has no version to re-bump.
-    changed = names(tree, *manifests, "--diff-filter=M", "--", MANIFESTS)
-    kept = names(tree, "ls-tree", "-r", "--name-only", "HEAD", "--", "plugins")
-    for path in set(changed) & set(kept):
+    if git(
+        "rev-parse", "-q", "--verify", "MERGE_HEAD", cwd=tree, check=False
+    ).returncode:
+        raise RuntimeError(f"did not merge: {merge.stderr.strip()}")
+    for path in changed:
         settle_manifest(tree, path, base, pr)
     conflicts = names(tree, "diff", "--name-only", "--diff-filter=U")
     if conflicts:
         raise RuntimeError(f"conflicts in {', '.join(conflicts)}")
-    if not merging(tree):
-        raise RuntimeError(f"did not merge: {merge.stderr.strip()}")
     git("commit", "-q", "--no-verify", "-m", f"Merge pull request #{number}", cwd=tree)
-
-
-def merging(tree):
-    head = git("rev-parse", "-q", "--verify", "MERGE_HEAD", cwd=tree, check=False)
-    return bool(head.stdout)
 
 
 def main():
@@ -133,25 +153,26 @@ def main():
     parser.add_argument("--branch", default="land-prs", help="new local branch")
     args = parser.parse_args()
 
+    sys.stdout.reconfigure(errors="backslashreplace")
     left_out = False
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp, "tree")
         try:
-            git("fetch", "-q", "origin", "main", cwd=None)
+            git("fetch", "-q", "origin", f"+main:refs/remotes/{MAIN}", cwd=None)
+            prs = fetch_prs()
             git(
                 *("worktree", "add", "-q", "--no-track"),
-                *("-b", args.branch, str(tree), "FETCH_HEAD"),
+                *("-b", args.branch, str(tree), MAIN),
                 cwd=None,
             )
             for number in args.prs:
                 try:
-                    land(tree, number)
+                    land(tree, number, prs)
                     print(f"#{number}: in", flush=True)
                 except RuntimeError as error:
                     left_out = True
                     print(f"#{number}: left out, {error}", flush=True)
-                    if merging(tree):
-                        git("reset", "-q", "--hard", cwd=tree)
+                    git("reset", "-q", "--hard", cwd=tree)
         except RuntimeError as error:
             print(f"land_prs: {error}", file=sys.stderr)
             return 2
