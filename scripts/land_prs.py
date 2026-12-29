@@ -11,7 +11,7 @@ all the others in conflict on that line. This merges the PRs you name, in order,
 origin/main, and re-applies each PR's own bump (major, minor or patch) on top of the
 version reached so far. A PR is left out and reported when it conflicts anywhere else,
 is built on another PR's commits, changes a
-plugin without bumping it, or meets a renamed plugin.
+plugin's folder without bumping it, or meets a renamed plugin.
 
 Commits skip the git hooks: the pre-commit checks can't run in the temporary worktree, and
 CI runs them on the PR you open.
@@ -36,6 +36,7 @@ from pathlib import Path
 
 MANIFESTS = (".claude-plugin/marketplace.json", "plugins/*/.claude-plugin/plugin.json")
 MAIN = "origin/main"
+FETCHED_RE = re.compile(r"^(\w+)\t.*'refs/pull/(\d+)/head'", re.MULTILINE)
 VERSION_RE = re.compile(r'("version"\s*:\s*")(\d+)\.(\d+)\.(\d+)(")')
 
 
@@ -123,12 +124,18 @@ def fetch_prs():
     query = "repos/{owner}/{repo}/pulls?state=open&per_page=100"
     pages = json.loads(run("gh", "api", "--paginate", "--slurp", query).stdout)
     listed = [pull for page in pages for pull in page]
-    if listed:
-        refs = [f"refs/pull/{pull['number']}/head" for pull in listed]
-        git("fetch", "-q", "origin", *refs, cwd=None)
+    if not listed:
+        return {}
+    refs = [f"refs/pull/{pull['number']}/head" for pull in listed]
+    git("fetch", "-q", "origin", *refs, cwd=None)
+    # The heads as fetched: a push since the listing would leave its sha unknown here.
+    fetched = Path(
+        git("rev-parse", "--git-path", "FETCH_HEAD", cwd=None).stdout.strip()
+    )
+    heads = {int(n): sha for sha, n in FETCHED_RE.findall(fetched.read_text("utf-8"))}
     prs = {}
     for pull in listed:
-        head = pull["head"]["sha"]
+        head = heads[pull["number"]]
         own = git("rev-list", f"{MAIN}..{head}", cwd=None).stdout.split()
         prs[pull["number"]] = (head, pull["base"]["ref"], set(own))
     return prs
@@ -194,7 +201,7 @@ def main():
     args = parser.parse_args()
 
     sys.stdout.reconfigure(errors="backslashreplace")
-    left_out = False
+    landed = 0
     with tempfile.TemporaryDirectory() as tmp:
         tree = Path(tmp, "tree")
         try:
@@ -208,9 +215,9 @@ def main():
             for number in args.prs:
                 try:
                     land(tree, number, prs)
+                    landed += 1
                     print(f"#{number}: in", flush=True)
                 except RuntimeError as error:
-                    left_out = True
                     print(f"#{number}: left out, {error}", flush=True)
                     git("reset", "-q", "--hard", cwd=tree)
         except (RuntimeError, OSError) as error:
@@ -219,8 +226,13 @@ def main():
         finally:
             if tree.exists():
                 git("worktree", "remove", "--force", str(tree), cwd=None)
-    print(f"\nBranch {args.branch} is local. Next: git push -u origin {args.branch}")
-    return int(left_out)
+                if not landed:
+                    git("branch", "-q", "-D", args.branch, cwd=None)
+    if landed:
+        print(
+            f"\nBranch {args.branch} is local. Next: git push -u origin {args.branch}"
+        )
+    return int(landed < len(args.prs))
 
 
 if __name__ == "__main__":

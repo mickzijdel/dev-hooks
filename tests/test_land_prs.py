@@ -295,3 +295,21 @@ def test_a_missing_gh_is_a_setup_error(repo, tmp_path):
     result = _land(clone, "1", PATH=str(only_git))
     assert result.returncode == 2
     assert result.stderr.startswith("land_prs: ")
+
+
+def test_a_run_that_lands_nothing_leaves_no_branch(repo):
+    clone, pr = repo
+    pr(1, {"plugins/p/new.txt": "n"})
+    result = _land(clone, "1")
+    assert result.returncode == 1
+    assert "git push" not in result.stdout
+    assert _git(clone, "branch", "--list", "land-prs") == ""
+
+
+def test_a_pr_pushed_since_the_listing_does_not_stop_the_batch(repo):
+    clone, pr = repo
+    pr(1, {MANIFEST: _manifest("1.0.1")})
+    stale = pr(2, {"b.txt": "b"})
+    pulls = clone.parent / "pulls.json"
+    pulls.write_text(pulls.read_text().replace(stale, "0" * 39 + "1"))
+    assert _land(clone, "1").returncode == 0
