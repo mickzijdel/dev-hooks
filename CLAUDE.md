@@ -48,6 +48,10 @@ when both exist) and only stable one-line descriptions; don't re-add either.
 plugin when plugin files are staged; CI runs the same validation through `tests/test_mods.py`
 on the two plugins that ship a mod, dev-hooks and asks.
 
+To merge several open PRs, use `scripts/land_prs.py <numbers>` rather than resolving each version
+conflict by hand: it also catches two PRs that bumped to the same version, which git merges silently
+as one bump. Include only PRs the user has named; it pushes nothing.
+
 Do not include changelog or detective-work where it does not belong, such as in the SKILL.md. This only belongs in dedicated changelog places.
 
 ## The dev-hooks mod (`plugins/dev-hooks/hooks/register.tsx`)

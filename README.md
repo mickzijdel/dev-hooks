@@ -99,6 +99,11 @@ its minor is pinned in both `mise.toml` and the uv dev group, which
 every hook and skill script across all plugins; it runs in parallel via pytest-xdist (`-n auto` in
 `pyproject.toml`), and `uv run pytest -n 0` runs it serially for `pdb` or `-s`.
 
+Every PR bumps a plugin version, so merging one puts the other open PRs in conflict on that line.
+`scripts/land_prs.py 51 52 56` merges the PRs you pick into one local branch, re-applies each
+bump, and leaves out any PR that conflicts elsewhere. Push that branch, open one PR, and merge it
+with a merge commit: GitHub then marks the PRs in it as merged.
+
 ```bash
 mise install
 uv run pytest -q
