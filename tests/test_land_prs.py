@@ -180,7 +180,9 @@ def test_a_plugin_main_renamed_is_left_out(repo):
     _git(clone, "mv", "plugins/p", "plugins/q")
     _write(clone, {MANIFEST.replace("/p/", "/q/"): _manifest("1.0.1")})
     _git(clone, "push", "-q", "origin", "main")
-    assert f"#1: left out, changes {MANIFEST}" in _land(clone, "1").stdout
+    assert (
+        "#1: left out, changes plugins/p, which main moved" in _land(clone, "1").stdout
+    )
 
 
 def test_a_pr_that_merged_main_bumps_only_what_it_touched(repo):
@@ -246,16 +248,24 @@ def test_only_open_prs_into_main_count(repo):
     assert "#3: left out, targets feature, not main" in result.stdout
 
 
-def test_a_bump_lost_by_merging_main_is_reported(repo):
+@pytest.mark.parametrize("version", ["1.1.0", "1.0.9"])
+def test_no_net_bump_after_merging_main_is_reported(repo, version):
     clone, pr = repo
     _write(clone, {MANIFEST: _manifest("1.1.0")})
     _git(clone, "push", "-q", "origin", "main")
-    mine = pr(1, {MANIFEST: _manifest("1.1.0"), "plugins/p/new.txt": "n"})
-    _git(clone, "checkout", "-q", "--detach", mine)
-    _git(clone, "merge", "-q", "--no-edit", "main")
-    pr(1, {"plugins/p/more.txt": "m"}, onto=_git(clone, "rev-parse", "HEAD").strip())
+    pr(1, {MANIFEST: _manifest(version), "plugins/p/new.txt": "n"}, onto="main")
+    result = _land(clone, "1")
+    assert "#1: left out, changes plugins/p without a version bump" in result.stdout
+
+
+def test_an_unbumped_change_to_a_plugin_main_renamed_is_left_out(repo):
+    clone, pr = repo
+    pr(1, {"plugins/p/new.txt": "n"})
+    _git(clone, "mv", "plugins/p", "plugins/q")
+    _write(clone, {MANIFEST.replace("/p/", "/q/"): _manifest("1.0.1")})
+    _git(clone, "push", "-q", "origin", "main")
     assert (
-        f"#1: left out, has no version bump in {MANIFEST}" in _land(clone, "1").stdout
+        "#1: left out, changes plugins/p, which main moved" in _land(clone, "1").stdout
     )
 
 

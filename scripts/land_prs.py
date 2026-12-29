@@ -157,18 +157,17 @@ def land(tree, number, prs):
     if names(tree, *diff, pr, "--diff-filter=R", "--", *MANIFESTS):
         raise RuntimeError("renames a plugin; merge it by hand")
     changed = names(tree, *diff, pr, "--diff-filter=M", "--", *MANIFESTS)
-    gone = set(changed) - set(names(tree, "ls-tree", "-r", "--name-only", "HEAD"))
-    if gone:
-        raise RuntimeError(f"changes {', '.join(gone)}, which main moved or deleted")
-
-    unbumped = [
-        path
-        for path in names(tree, "ls-files", "--", *MANIFESTS[1:])
-        if names(tree, "diff", "--name-only", base, pr, "--", path.split("/.")[0])
-        and version_at(tree, base, path) == version_at(tree, pr, path)
-    ]
-    if unbumped:
-        raise RuntimeError(f"has no version bump in {', '.join(unbumped)}")
+    for path in names(tree, "ls-tree", "-r", "--name-only", base, "--", "plugins"):
+        plugin = path.removesuffix("/.claude-plugin/plugin.json")
+        if plugin == path or not names(
+            tree, "diff", "--name-only", base, pr, "--", plugin
+        ):
+            continue
+        if version_at(tree, "HEAD", path) is None:
+            raise RuntimeError(f"changes {plugin}, which main moved or deleted")
+        bumped = version_at(tree, pr, path)
+        if bumped and bumped <= version_at(tree, base, path):
+            raise RuntimeError(f"changes {plugin} without a version bump")
 
     merge = git("merge", "--no-ff", "--no-commit", pr, cwd=tree, check=False)
     if git(
