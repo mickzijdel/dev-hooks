@@ -10,7 +10,8 @@ Every PR here bumps `version` in the manifests it touches, so merging one PR put
 all the others in conflict on that line. This merges the PRs you name, in order, onto
 origin/main, and re-applies each PR's own bump (major, minor or patch) on top of the
 version reached so far. A PR is left out and reported when it conflicts anywhere else,
-is built on another PR's commits, or meets a renamed plugin.
+is built on another PR's commits, changes a
+plugin without bumping it, or meets a renamed plugin.
 
 Commits skip the git hooks: the pre-commit checks can't run in the temporary worktree, and
 CI runs them on the PR you open.
@@ -25,6 +26,8 @@ Exit status: 0 when every PR went in, 1 when any was left out, 2 on a setup erro
 """
 
 import argparse
+import json
+import os
 import re
 import subprocess
 import sys
@@ -36,17 +39,30 @@ MAIN = "origin/main"
 VERSION_RE = re.compile(r'("version"\s*:\s*")(\d+)\.(\d+)\.(\d+)(")')
 
 
+# GIT_DIR and friends override cwd, so every command would act on the caller's checkout.
+ENV = {
+    k: v
+    for k, v in os.environ.items()
+    if k not in {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"}
+}
+
+
 def git(*args, cwd, check=True):
+    return run("git", *args, cwd=cwd, check=check)
+
+
+def run(*args, cwd=None, check=True):
     result = subprocess.run(
-        ["git", *args],
+        args,
         cwd=cwd,
+        env=ENV,
         capture_output=True,
         encoding="utf-8",
         errors="surrogateescape",
         check=False,
     )
     if check and result.returncode:
-        raise RuntimeError(f"git {' '.join(args)}: {result.stderr.strip()}")
+        raise RuntimeError(f"{' '.join(args)}: {result.stderr.strip()}")
     return result
 
 
@@ -55,6 +71,12 @@ def version(text):
     if not match:
         raise RuntimeError("a manifest has no x.y.z version")
     return tuple(int(part) for part in match.group(2, 3, 4))
+
+
+def version_at(tree, ref, path):
+    """The version in path at ref, or None where ref has no such file."""
+    text = git("show", f"{ref}:{path}", cwd=tree, check=False).stdout
+    return version(text) if text else None
 
 
 def with_version(text, new):
@@ -97,27 +119,34 @@ def names(tree, command, *args):
 
 
 def fetch_prs():
-    """Fetch every PR; return {number: (head, its commits that are not on main)}."""
-    listing = git("ls-remote", "origin", "refs/pull/*/head", cwd=None).stdout
-    heads = [line.split("\t") for line in listing.splitlines()]
-    if heads:
-        git("fetch", "-q", "origin", *(ref for _, ref in heads), cwd=None)
+    """Fetch every open PR; return {number: (head, base branch, its own commits)}."""
+    query = "repos/{owner}/{repo}/pulls?state=open&per_page=100"
+    pages = json.loads(run("gh", "api", "--paginate", "--slurp", query).stdout)
+    listed = [pull for page in pages for pull in page]
+    if listed:
+        refs = [f"refs/pull/{pull['number']}/head" for pull in listed]
+        git("fetch", "-q", "origin", *refs, cwd=None)
     prs = {}
-    for head, ref in heads:
+    for pull in listed:
+        head = pull["head"]["sha"]
         own = git("rev-list", f"{MAIN}..{head}", cwd=None).stdout.split()
-        prs[int(ref.split("/")[2])] = (head, set(own))
+        prs[pull["number"]] = (head, pull["base"]["ref"], set(own))
     return prs
 
 
 def land(tree, number, prs):
     """Merge one PR into the branch checked out in tree; raise if it has to stay out."""
     if number not in prs:
-        raise RuntimeError("no such PR")
-    pr, own = prs[number]
+        raise RuntimeError("not an open PR")
+    pr, target, own = prs[number]
+    if target != "main":
+        raise RuntimeError(f"targets {target}, not main")
     if not own:
         raise RuntimeError("already on main")
     # Sharing all of its commits means the other PR is built on this one, which is fine.
-    built_on = [f"#{n}" for n, (_, theirs) in prs.items() if set() < own & theirs < own]
+    built_on = [
+        f"#{n}" for n, (*_, theirs) in prs.items() if set() < own & theirs < own
+    ]
     if built_on:
         raise RuntimeError(
             f"shares commits with {', '.join(built_on)}; merge it by hand"
@@ -131,6 +160,15 @@ def land(tree, number, prs):
     gone = set(changed) - set(names(tree, "ls-tree", "-r", "--name-only", "HEAD"))
     if gone:
         raise RuntimeError(f"changes {', '.join(gone)}, which main moved or deleted")
+
+    unbumped = [
+        path
+        for path in names(tree, "ls-files", "--", *MANIFESTS[1:])
+        if names(tree, "diff", "--name-only", base, pr, "--", path.split("/.")[0])
+        and version_at(tree, base, path) == version_at(tree, pr, path)
+    ]
+    if unbumped:
+        raise RuntimeError(f"has no version bump in {', '.join(unbumped)}")
 
     merge = git("merge", "--no-ff", "--no-commit", pr, cwd=tree, check=False)
     if git(

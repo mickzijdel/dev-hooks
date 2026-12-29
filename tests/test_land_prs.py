@@ -34,10 +34,15 @@ def _manifest(version, description="d"):
 
 
 @pytest.fixture
-def repo(tmp_path):
+def repo(tmp_path, monkeypatch):
     """A clone whose origin has main at 1.0.0; `pr(n, files)` publishes PR n from there."""
     origin = tmp_path / "origin.git"
     subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text(f"#!/bin/sh\ncat '{tmp_path}/pulls.json'\n")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{gh.parent}{os.pathsep}{os.environ['PATH']}")
     clone = tmp_path / "clone"
     clone.mkdir()
     init_git_repo(clone, remote=str(origin))
@@ -45,22 +50,31 @@ def repo(tmp_path):
     _git(clone, "push", "-q", "origin", "main")
     start = _git(clone, "rev-parse", "HEAD").strip()
 
-    def pr(number, files, onto=start, rename=None):
+    def pr(number, files, onto=start, rename=None, base="main", is_open=True):
         _git(clone, "checkout", "-q", "--detach", onto)
         if rename:
             _git(clone, "mv", *rename)
         _write(clone, files)
         _git(clone, "push", "-q", "origin", f"+HEAD:refs/pull/{number}/head")
         head = _git(clone, "rev-parse", "HEAD").strip()
+        pulls = clone.parent / "pulls.json"
+        known = json.loads(pulls.read_text())[0] if pulls.exists() else []
+        known = [pull for pull in known if pull["number"] != number]
+        known.append({"number": number, "head": {"sha": head}, "base": {"ref": base}})
+        pulls.write_text(json.dumps([known if is_open else known[:-1]]))
         _git(clone, "checkout", "-q", "main")
         return head
 
     return clone, pr
 
 
-def _land(clone, *args):
+def _land(clone, *args, **env):
     return subprocess.run(
-        [sys.executable, str(SCRIPT), *args], cwd=clone, capture_output=True, text=True
+        [sys.executable, str(SCRIPT), *args],
+        cwd=clone,
+        capture_output=True,
+        text=True,
+        env=os.environ | env,
     )
 
 
@@ -219,3 +233,36 @@ def test_a_failing_pre_commit_hook_does_not_stop_the_batch(repo):
     hook.write_text("#!/bin/sh\nexit 1\n")
     hook.chmod(0o755)
     assert _land(clone, "1").returncode == 0
+
+
+def test_only_open_prs_into_main_count(repo):
+    clone, pr = repo
+    closed = pr(1, {MANIFEST: _manifest("1.0.1")}, is_open=False)
+    pr(2, {MANIFEST: _manifest("1.0.2")}, onto=closed)
+    pr(3, {MANIFEST: _manifest("1.0.3")}, base="feature")
+    result = _land(clone, "1", "2", "3")
+    assert "#1: left out, not an open PR" in result.stdout
+    assert "#2: in" in result.stdout
+    assert "#3: left out, targets feature, not main" in result.stdout
+
+
+def test_a_bump_lost_by_merging_main_is_reported(repo):
+    clone, pr = repo
+    _write(clone, {MANIFEST: _manifest("1.1.0")})
+    _git(clone, "push", "-q", "origin", "main")
+    mine = pr(1, {MANIFEST: _manifest("1.1.0"), "plugins/p/new.txt": "n"})
+    _git(clone, "checkout", "-q", "--detach", mine)
+    _git(clone, "merge", "-q", "--no-edit", "main")
+    pr(1, {"plugins/p/more.txt": "m"}, onto=_git(clone, "rev-parse", "HEAD").strip())
+    assert (
+        f"#1: left out, has no version bump in {MANIFEST}" in _land(clone, "1").stdout
+    )
+
+
+def test_git_dir_in_the_environment_does_not_redirect_the_merges(repo):
+    clone, pr = repo
+    pr(1, {MANIFEST: _manifest("1.0.1")})
+    before = _git(clone, "rev-parse", "main")
+    assert _land(clone, "1", GIT_DIR=str(clone / ".git")).returncode == 0
+    assert _git(clone, "rev-parse", "main") == before
+    assert json.loads(_landed(clone, MANIFEST))["version"] == "1.0.1"
