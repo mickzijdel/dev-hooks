@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -276,3 +277,21 @@ def test_git_dir_in_the_environment_does_not_redirect_the_merges(repo):
     assert _land(clone, "1", GIT_DIR=str(clone / ".git")).returncode == 0
     assert _git(clone, "rev-parse", "main") == before
     assert json.loads(_landed(clone, MANIFEST))["version"] == "1.0.1"
+
+
+def test_the_lower_pr_of_a_stack_lands_after_it_moved_on(repo):
+    clone, pr = repo
+    below = pr(1, {MANIFEST: _manifest("1.0.1")})
+    pr(2, {MANIFEST: _manifest("1.0.2")}, onto=below, base="feat/one")
+    pr(1, {"more.txt": "m"}, onto=below)
+    assert "#1: in" in _land(clone, "1").stdout
+
+
+def test_a_missing_gh_is_a_setup_error(repo, tmp_path):
+    clone, _ = repo
+    only_git = tmp_path / "only-git"
+    only_git.mkdir()
+    (only_git / "git").symlink_to(shutil.which("git"))
+    result = _land(clone, "1", PATH=str(only_git))
+    assert result.returncode == 2
+    assert result.stderr.startswith("land_prs: ")

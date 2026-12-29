@@ -143,9 +143,12 @@ def land(tree, number, prs):
         raise RuntimeError(f"targets {target}, not main")
     if not own:
         raise RuntimeError("already on main")
-    # Sharing all of its commits means the other PR is built on this one, which is fine.
+    # A PR sharing all of this one's commits is built on it, which is fine. One that
+    # targets another branch is the upper half of a stack, so it can't be beneath this one.
     built_on = [
-        f"#{n}" for n, (*_, theirs) in prs.items() if set() < own & theirs < own
+        f"#{n}"
+        for n, (_, into, theirs) in prs.items()
+        if into == "main" and set() < own & theirs < own
     ]
     if built_on:
         raise RuntimeError(
@@ -210,7 +213,7 @@ def main():
                     left_out = True
                     print(f"#{number}: left out, {error}", flush=True)
                     git("reset", "-q", "--hard", cwd=tree)
-        except RuntimeError as error:
+        except (RuntimeError, OSError) as error:
             print(f"land_prs: {error}", file=sys.stderr)
             return 2
         finally:
