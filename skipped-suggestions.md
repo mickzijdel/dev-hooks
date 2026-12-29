@@ -1796,3 +1796,24 @@ No rails-toolkit PR this run. Nothing in the window was Rails-specific.
 | Feed https://upliftai.substack.com/feed | fetch failed: proxy 403 | Problem | Blocked by network policy. |
 | Feed https://claude.dev/rss.xml | fetch failed: proxy 403 | Problem | Blocked by network policy. |
 | Page https://ai-automations-db.vercel.app/database | fetch failed: proxy 403 | Problem | Blocked by network policy. |
+
+## 2026-12-29
+
+Sources scanned (7-day window; commits and releases the 2026-12-25 run logged are not repeated):
+- `nateberkopec/dotfiles`: no commits after `2610d1a` (2026-12-21).
+- `benthamite/dotfiles`: no commits after `07240a0` (2026-12-12).
+- Feeds: Claude Code changelog has nothing after 2.1.358 (2026-12-24), which the 2026-12-25 run already logged. ai-productivity-digest, the upliftai Substack and claude.dev RSS could not be reached.
+- Pages: ai-automations-db.vercel.app/database could not be reached.
+
+PRs opened this run:
+- https://github.com/mickzijdel/dev-hooks/pull/74: `scripts/land_prs.py` merges several open PRs into one branch and settles their version bumps. Own idea, not from a tracked source: all 17 open PRs (besides this log) conflict with `main`, 11 of them only on the version lines.
+
+No rails-toolkit PR this run. Nothing in the window was Rails-specific.
+
+| Suggestion | Source | Decision | Reasoning |
+|---|---|---|---|
+| Nothing new to skip: no reachable source had a new item | all reachable sources | n/a | PR opened this run: https://github.com/mickzijdel/dev-hooks/pull/74 |
+| Feed https://epoch-research.github.io/ai-productivity-digest/feed.xml | fetch failed: proxy 403 | Problem | Blocked by network policy. The GitHub repo behind it (`epoch-research/ai-productivity-digest`) isn't reachable from the session either. |
+| Feed https://upliftai.substack.com/feed | fetch failed: proxy 403 | Problem | Blocked by network policy. |
+| Feed https://claude.dev/rss.xml | fetch failed: proxy 403 | Problem | Blocked by network policy. |
+| Page https://ai-automations-db.vercel.app/database | fetch failed: proxy 403 | Problem | Blocked by network policy. |
