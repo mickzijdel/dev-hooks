@@ -44,11 +44,15 @@ def repo(tmp_path):
     _git(clone, "push", "-q", "origin", "main")
     start = _git(clone, "rev-parse", "HEAD").strip()
 
-    def pr(number, files):
-        _git(clone, "checkout", "-q", "--detach", start)
+    def pr(number, files, onto=start, rename=None):
+        _git(clone, "checkout", "-q", "--detach", onto)
+        if rename:
+            _git(clone, "mv", *rename)
         _write(clone, files)
         _git(clone, "push", "-q", "origin", f"HEAD:refs/pull/{number}/head")
+        head = _git(clone, "rev-parse", "HEAD").strip()
         _git(clone, "checkout", "-q", "main")
+        return head
 
     return clone, pr
 
@@ -124,3 +128,50 @@ def test_an_existing_branch_is_refused(repo):
     result = _land(clone, "1")
     assert result.returncode == 2
     assert "already exists" in result.stderr
+
+
+def test_a_pr_with_several_bumps_keeps_its_whole_step(repo):
+    clone, pr = repo
+    pr(1, {MANIFEST: _manifest("1.2.3")})
+    pr(2, {MANIFEST: _manifest("1.0.2")})
+    assert _land(clone, "1", "2").returncode == 0
+    assert json.loads(_landed(clone, MANIFEST))["version"] == "1.2.5"
+
+
+def test_an_unknown_pr_does_not_stop_the_rest(repo):
+    clone, pr = repo
+    pr(1, {MANIFEST: _manifest("1.0.1")})
+    result = _land(clone, "9999", "1")
+    assert result.returncode == 1
+    assert "#9999: left out" in result.stdout
+    assert "#1: in" in result.stdout
+
+
+def test_a_stacked_pr_waits_for_the_one_beneath_it(repo):
+    clone, pr = repo
+    below = pr(1, {MANIFEST: _manifest("1.0.1")})
+    pr(2, {MANIFEST: _manifest("1.0.2")}, onto=below)
+    result = _land(clone, "2")
+    assert "#2: left out, contains #1" in result.stdout
+    assert json.loads(_landed(clone, MANIFEST))["version"] == "1.0.0"
+    assert _land(clone, "--branch", "both", "1", "2").returncode == 0
+    landed = json.loads(_git(clone, "show", f"both:{MANIFEST}"))
+    assert landed["version"] == "1.0.2"
+
+
+def test_a_plugin_rename_is_left_out(repo):
+    clone, pr = repo
+    pr(1, {MANIFEST: _manifest("1.1.0")})
+    moved = MANIFEST.replace("/p/", "/q/")
+    pr(2, {moved: _manifest("1.1.0")}, rename=("plugins/p", "plugins/q"))
+    assert "#2: left out, renames a plugin" in _land(clone, "1", "2").stdout
+
+
+def test_a_failing_pre_commit_hook_does_not_stop_the_batch(repo):
+    clone, pr = repo
+    pr(1, {MANIFEST: _manifest("1.0.1")})
+    hook = clone / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    assert _land(clone, "1").returncode == 0

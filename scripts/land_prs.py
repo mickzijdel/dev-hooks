@@ -9,7 +9,11 @@
 Every PR here bumps `version` in the plugin.json files it touches, so merging one PR puts
 all the others in conflict on that line. This merges the PRs you name, in order, onto
 origin/main, and re-applies each PR's own bump (major, minor or patch) on top of the
-version reached so far. A PR that conflicts anywhere else is left out and reported.
+version reached so far. A PR is left out and reported when it conflicts anywhere else,
+contains another PR's head that is not in the batch yet, or renames a plugin.
+
+Commits skip the git hooks: the pre-commit checks can't run in the temporary worktree, and
+CI runs them on the PR you open.
 
 The branch stays local. Push it and open one PR; merged with a merge commit (not a
 squash), it makes GitHub mark every PR in it as merged too.
@@ -52,15 +56,16 @@ def with_version(text, new):
 
 
 def rebump(base, theirs, ours):
-    """Apply the step from base to theirs (major, minor or patch) on top of ours."""
+    """Apply the whole step from base to theirs, however many bumps, on top of ours."""
     if theirs <= base:
         return ours
     level = next(i for i in range(3) if theirs[i] != base[i])
-    return (*ours[:level], ours[level] + 1, *(0,) * (2 - level))
+    step = theirs[level] - base[level]
+    return (*ours[:level], ours[level] + step, *theirs[level + 1 :])
 
 
 def settle_manifest(tree, path, base_ref, pr_ref):
-    """Write path merged with its version re-bumped; False if other lines conflict."""
+    """Write path merged with its version re-bumped, unless its other lines conflict."""
     base, ours, theirs = (
         git("show", f"{ref}:{path}", cwd=tree).stdout
         for ref in (base_ref, "HEAD", pr_ref)
@@ -72,40 +77,52 @@ def settle_manifest(tree, path, base_ref, pr_ref):
             files.append(Path(tmp, name))
             files[-1].write_text(with_version(text, new), encoding="utf-8")
         merged = git("merge-file", "-p", *map(str, files), cwd=tree, check=False)
-    if merged.returncode:
-        return False
-    Path(tree, path).write_text(merged.stdout, encoding="utf-8")
-    git("add", "--", path, cwd=tree)
-    return True
+    if merged.returncode == 0:
+        Path(tree, path).write_text(merged.stdout, encoding="utf-8")
+        git("add", "--", path, cwd=tree)
 
 
 def names(tree, command, *args):
     return git(command, "-z", *args, cwd=tree).stdout.split("\0")[:-1]
 
 
+def contained_prs(tree, pr):
+    """Numbers of the other PRs whose head would come in with pr."""
+    incoming = set(git("rev-list", f"HEAD..{pr}", cwd=tree).stdout.split()) - {pr}
+    heads = git("ls-remote", "origin", "refs/pull/*/head", cwd=tree).stdout
+    rows = (line.split("\t") for line in heads.splitlines())
+    return [ref.split("/")[2] for sha, ref in rows if sha in incoming]
+
+
 def land(tree, number):
-    """Merge one PR into the branch checked out in tree; return the files that conflict."""
+    """Merge one PR into the branch checked out in tree; raise if it has to stay out."""
     git("fetch", "-q", "origin", f"refs/pull/{number}/head", cwd=tree)
     pr = git("rev-parse", "FETCH_HEAD", cwd=tree).stdout.strip()
     base = git("merge-base", "HEAD", pr, cwd=tree).stdout.strip()
     if base == pr:
-        return []  # already merged
+        return  # already merged
+    if contained := contained_prs(tree, pr):
+        raise RuntimeError(f"contains #{', #'.join(contained)}; name that first")
+    manifests = ("diff", "--name-only", "--find-renames", base, pr)
+    if names(tree, *manifests, "--diff-filter=R", "--", MANIFESTS):
+        raise RuntimeError("renames a plugin; merge it by hand")
     merge = git("merge", "--no-ff", "--no-commit", pr, cwd=tree, check=False)
-    # Only manifests all three sides have: a plugin the PR adds or deletes merges as is.
-    changed = names(
-        tree, "diff", "--name-only", "--diff-filter=M", base, pr, "--", MANIFESTS
-    )
+    # A manifest the PR adds, or that is gone from HEAD, has no version to re-bump.
+    changed = names(tree, *manifests, "--diff-filter=M", "--", MANIFESTS)
     kept = names(tree, "ls-tree", "-r", "--name-only", "HEAD", "--", "plugins")
     for path in set(changed) & set(kept):
         settle_manifest(tree, path, base, pr)
     conflicts = names(tree, "diff", "--name-only", "--diff-filter=U")
     if conflicts:
-        git("merge", "--abort", cwd=tree)
-        return conflicts
-    if git("rev-parse", "-q", "--verify", "MERGE_HEAD", cwd=tree, check=False).stdout:
-        git("commit", "-q", "-m", f"Merge pull request #{number}", cwd=tree)
-        return []
-    raise RuntimeError(f"#{number} did not merge: {merge.stderr.strip()}")
+        raise RuntimeError(f"conflicts in {', '.join(conflicts)}")
+    if not merging(tree):
+        raise RuntimeError(f"did not merge: {merge.stderr.strip()}")
+    git("commit", "-q", "--no-verify", "-m", f"Merge pull request #{number}", cwd=tree)
+
+
+def merging(tree):
+    head = git("rev-parse", "-q", "--verify", "MERGE_HEAD", cwd=tree, check=False)
+    return bool(head.stdout)
 
 
 def main():
@@ -127,10 +144,14 @@ def main():
                 cwd=None,
             )
             for number in args.prs:
-                conflicts = land(tree, number)
-                left_out |= bool(conflicts)
-                verdict = f"left out, conflicts in {', '.join(conflicts)}"
-                print(f"#{number}: {verdict if conflicts else 'in'}", flush=True)
+                try:
+                    land(tree, number)
+                    print(f"#{number}: in", flush=True)
+                except RuntimeError as error:
+                    left_out = True
+                    print(f"#{number}: left out, {error}", flush=True)
+                    if merging(tree):
+                        git("reset", "-q", "--hard", cwd=tree)
         except RuntimeError as error:
             print(f"land_prs: {error}", file=sys.stderr)
             return 2
